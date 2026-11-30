@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autorizaciones pendientes - Centro Oncológico Corrientes</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/styles.css?v=4">
+    <style>
+        .au-filters { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1rem; }
+        .au-filters .form-group { margin-bottom: 0; }
+        .au-filters .btn-primary { width: auto; margin: 0; padding: 0.5rem 1.25rem; }
+        .au-tabla { width: 100%; font-size: 0.85rem; }
+        .au-tabla td { vertical-align: top; padding: 0.55rem 0.6rem !important; }
+        .au-sub { color: #718096; font-size: 0.78rem; }
+        .au-chip { display: inline-block; border-radius: 4px; padding: 0.1rem 0.45rem; font-size: 0.72rem; font-weight: 600; }
+        .au-chip.sin_cargar { background: #fed7d7; color: #9b2c2c; }
+        .au-chip.pendiente { background: #feebc8; color: #975a16; }
+        .au-pr { margin-bottom: 0.6rem; padding-bottom: 0.6rem; border-bottom: 1px dashed #e2e8f0; }
+        .au-pr:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+        .au-campos { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; margin-top: 0.35rem; }
+        .au-campos label { font-size: 0.75rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.15rem; }
+        .au-campos select, .au-campos input[type=text] { padding: 0.3rem; border: 1px solid #cbd5e0; border-radius: 5px; font-size: 0.82rem; }
+        .au-btn { padding: 0.3rem 0.8rem; border-radius: 5px; border: 0; background: #3182ce; color: #fff; font-weight: 600; cursor: pointer; }
+        .au-ok { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #2f855a; color: #fff; padding: 0.75rem 1.1rem; border-radius: 6px; font-weight: 600; display: none; }
+        .au-vacio { color: #2f855a; font-weight: 600; padding: 1rem 0; }
+    </style>
+</head>
+
+<body>
+    <div class="layout">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <img src="/static/logo_ccm_coc.jpg" alt="Logo" class="sidebar-logo">
+                <h3>Agenda Médica</h3>
+            </div>
+            <nav class="nav-menu">
+                <a href="/static/dashboard.html" class="nav-item">Dashboard</a>
+                <a href="/static/agendas.html" class="nav-item">Agendas</a>
+                <a href="/static/historial_turnos.html" class="nav-item">Historial</a>
+                <a href="/static/autorizaciones.html" class="nav-item active">Autorizaciones</a>
+                <a href="/static/estudios_sin_informe.html" class="nav-item">Estudios sin informe</a>
+            </nav>
+            <button class="logout-btn" onclick="logout()"
+                style="margin-top: auto; margin-bottom: 1rem; padding: 0.75rem; background: #f56565; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; width: 100%;">
+                Cerrar Sesión
+            </button>
+        </aside>
+
+        <main class="main-content">
+            <header class="top-header">
+                <h1 class="page-title">Autorizaciones pendientes</h1>
+            </header>
+            <div class="form-container" style="max-width: 100%;">
+                <p class="au-sub" style="margin-top:0">Turnos con prácticas sin autorizar o pendientes. Completá el código y el n° de autorización cuando la obra social lo apruebe o cuando el paciente se presente.</p>
+                <div class="au-filters">
+                    <div class="form-group"><label for="f-desde">Desde</label><input type="date" id="f-desde" class="form-input"></div>
+                    <div class="form-group"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta" class="form-input"></div>
+                    <button class="btn-primary" id="btn-buscar">Buscar</button>
+                </div>
+                <div id="resultado"></div>
+            </div>
+        </main>
+    </div>
+    <div class="au-ok" id="ok">Autorización guardada</div>
+
+    <script>
+        const token = localStorage.getItem('token');
+        if (!token) window.location.href = '/static/login.html';
+        const H = { 'Authorization': `Bearer ${token}` };
+        let datos = null;
+        const codigos = {};     // "os|practica" -> lista
+        const estado = {};      // "turno|practica" -> datos en edición
+
+        function logout() { localStorage.removeItem('token'); window.location.href = '/static/login.html'; }
+        function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+        function fechaAR(iso) { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; }
+        function isoLocal(d) { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); }
+
+        async function traerCodigos(osId, pid) {
+            const k = osId + '|' + pid;
+            if (codigos[k] !== undefined) return;
+            codigos[k] = null;
+            try {
+                const r = await fetch(`/turnos/autorizaciones/codigos?practica_id=${pid}&obra_social_id=${osId}`, { headers: H });
+                codigos[k] = r.ok ? await r.json() : { disponible: false, codigos: [], contraste: [] };
+            } catch (e) { codigos[k] = { disponible: false, codigos: [], contraste: [] }; }
+            pintar();
+        }
+
+        async function buscar() {
+            const q = new URLSearchParams({ desde: document.getElementById('f-desde').value, hasta: document.getElementById('f-hasta').value });
+            const r = await fetch('/turnos/autorizaciones/pendientes?' + q, { headers: H });
+            if (!r.ok) { document.getElementById('resultado').innerHTML = '<p style="color:#c53030">' + esc((await r.json().catch(() => ({}))).detail || 'No se pudo cargar la lista.') + '</p>'; return; }
+            datos = await r.json();
+            pintar();
+        }
+
+        function pintar() {
+            const el = document.getElementById('resultado');
+            if (!datos.turnos.length) { el.innerHTML = '<p class="au-vacio">✅ No hay turnos sin autorizar en el período.</p>'; return; }
+            el.innerHTML = `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar.</p><table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
+                datos.turnos.map(t => `<tr><td><b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}<div class="au-sub">${esc(t.agenda)}</div></td>
+                    <td><b>${esc(t.paciente)}</b><div class="au-sub">DNI ${esc(t.dni)} · ${esc(t.obra_social || 'Sin obra social')}</div></td>
+                    <td>${t.practicas.map(p => fila(t, p)).join('')}</td></tr>`).join('') + '</tbody></table>';
+        }
+
+        function fila(t, p) {
+            const k = t.turno_id + '|' + p.practica_id;
+            const st = estado[k] = estado[k] || { estado: 'autorizada' };
+            const ck = t.obra_social_id + '|' + p.practica_id;
+            if (t.obra_social_id && codigos[ck] === undefined) traerCodigos(t.obra_social_id, p.practica_id);
+            const cod = codigos[ck];
+            const lista = cod && cod.codigos ? cod.codigos : [];
+            if (!st.codigo && !st._tocado && lista.length) { const h = lista.find(c => c.habitual); if (h) { st.codigo = h.codigo; st.codigo_ref = h.id; st.codigo_descripcion = h.descripcion; } }
+            const esTac = /TAC|TOMOGRAF/i.test(p.practica);
+            const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+            const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
+            return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}
+                <div class="au-campos">
+                    <label>Código autorizado${sel}</label>
+                    <label>N° de autorización<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
+                    ${esTac ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="contraste" ${st.contraste ? 'checked' : ''}> Con contraste</span></label>` : ''}
+                    <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}">Guardar</button>
+                </div></div>`;
+        }
+
+        document.addEventListener('change', ev => {
+            const el = ev.target, k = el.dataset && el.dataset.k;
+            if (!k) return;
+            const st = estado[k], cod = codigos[el.dataset.ck] || {};
+            if (el.dataset.f === 'codsel') { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._tocado = true; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ''; st.codigo_descripcion = c ? c.descripcion : null; }
+            if (el.dataset.f === 'contraste') { st.contraste = el.checked; const c = el.checked && cod.contraste && cod.contraste.length ? cod.contraste[0] : null; st.contraste_ref = c ? c.id : null; st.contraste_codigo = el.checked ? (c ? c.codigo : 'CONTRASTE') : null; }
+        });
+        document.addEventListener('input', ev => {
+            const el = ev.target, k = el.dataset && el.dataset.k;
+            if (!k) return;
+            if (el.dataset.f === 'codigo') { estado[k].codigo = el.value.trim(); estado[k].codigo_ref = null; estado[k]._tocado = true; }
+            if (el.dataset.f === 'nro') estado[k].nro_autorizacion = el.value.trim();
+        });
+        document.addEventListener('click', async ev => {
+            const b = ev.target.closest('.au-btn');
+            if (!b) return;
+            const st = estado[b.dataset.t + '|' + b.dataset.p];
+            if (!st.codigo || !st.nro_autorizacion) return alert('Cargá el código y el n° de autorización.');
+            b.disabled = true;
+            const r = await fetch(`/turnos/${b.dataset.t}/autorizaciones`, {
+                method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
+                body: JSON.stringify([{ practica_id: +b.dataset.p, estado: 'autorizada', codigo: st.codigo, codigo_ref: st.codigo_ref || null,
+                    codigo_descripcion: st.codigo_descripcion || null, nro_autorizacion: st.nro_autorizacion,
+                    contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null }])
+            });
+            b.disabled = false;
+            if (!r.ok) return alert((await r.json().catch(() => ({}))).detail || 'No se pudo guardar.');
+            const ok = document.getElementById('ok'); ok.style.display = 'block'; setTimeout(() => ok.style.display = 'none', 1800);
+            buscar();
+        });
+
+        const hoy = new Date();
+        document.getElementById('f-desde').value = isoLocal(hoy);
+        document.getElementById('f-hasta').value = isoLocal(new Date(hoy.getTime() + 7 * 86400000));
+        document.getElementById('btn-buscar').onclick = buscar;
+        buscar();
+    </script>
+</body>
+
+</html>
