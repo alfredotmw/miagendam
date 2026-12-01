@@ -1093,7 +1093,7 @@ window.openEditPatientModal = async function (patientId, turnoId = null) {
         fechaInput.readOnly = false;
         fechaInput.disabled = false;
 
-        document.getElementById('edit-telefono').value = p.telefono || '';
+        document.getElementById('edit-telefono').value = p.celular || p.telefono || ''; // el número de contacto es el celular (WhatsApp)
         document.getElementById('edit-obra-social').value = p.obra_social ? p.obra_social.nombre : '';
         document.getElementById('edit-medico').value = p.medico_derivante ? p.medico_derivante.nombre : '';
 
@@ -1175,7 +1175,7 @@ async function submitEditPatient() {
     const patologia = document.getElementById('edit-patologia').value;
 
     const payloadPaciente = {
-        nombre, apellido, fecha_nacimiento, telefono, dni,
+        nombre, apellido, fecha_nacimiento, telefono, celular: telefono, dni, // se guarda también en celular: es el que usan el detalle del turno y los recordatorios
         obra_social_nombre, medico_derivante_nombre, patologia
     };
 
