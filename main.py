@@ -122,6 +122,13 @@ try:
 except Exception as e:
     print(f"[FERIADOS DESHABILITADO]: {e}")
 
+# Autorización de la obra social al dar el turno: módulo aislado (tabla propia).
+try:
+    from routers import autorizaciones
+    app.include_router(autorizaciones.router)
+except Exception as e:
+    print(f"[AUTORIZACIONES DESHABILITADO]: {e}")
+
 from fastapi.responses import RedirectResponse
 
 @app.get("/")
