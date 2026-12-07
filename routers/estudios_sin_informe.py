@@ -10,8 +10,9 @@ Reglas (definidas por administración, 25/11/2026):
   - Servicios que llevan informe: TOMOGRAFIA (TAC y RX), ECOGRAFIA, ELECTRO_MAPEO,
     PET, CAMARA_GAMMA y QUIMIOTERAPIA (cada sesión). RADIOTERAPIA no lleva informe
     por sesión y no se lista. Configurable con la variable ESTUDIO_AGENDA_TIPOS.
-  - La TAC DE MARCACIÓN no lleva informe (se usa para planificar radioterapia):
-    un turno cuyas prácticas son todas de marcación no se lista.
+  - La TAC DE MARCACIÓN (planifica radioterapia) y la TAC DE CONTROL RT (control
+    durante el tratamiento, 07/12/2026) no llevan informe: un turno cuyas prácticas
+    son todas de este tipo no se lista.
   - Varios estudios del mismo paciente, mismo servicio, mismo día y mismo horario
     llevan UN solo informe: se muestran en una fila y, si cualquiera de esos turnos
     ya tiene informe, el grupo entero cuenta como informado.
@@ -21,6 +22,7 @@ Reglas (definidas por administración, 25/11/2026):
     no cuentan como informe: el turno se lista marcado "Borrador".
 """
 import os
+import re
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -98,9 +100,14 @@ def _sin_acentos(texto: str) -> str:
                    if unicodedata.category(c) != "Mn")
 
 
+_CONTROL_RT = re.compile(r"\bCONTROL\s+(DE\s+)?(RT|R T|RADIOTERAPIA)\b")
+
+
 def es_marcacion(nombre: str) -> bool:
-    """TAC de marcación: planifica radioterapia, no lleva informe."""
-    return "MARCACION" in _sin_acentos(nombre)
+    """Prácticas que no llevan informe: TAC de marcación (planifica radioterapia)
+    y TAC de control RT (control durante el tratamiento)."""
+    texto = " ".join(re.sub(r"[^A-Z0-9]+", " ", _sin_acentos(nombre)).split())
+    return "MARCACION" in texto or bool(_CONTROL_RT.search(texto))
 
 
 def _todas_las_practicas(turno: Turno) -> list:
