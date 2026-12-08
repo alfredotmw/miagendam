@@ -21,7 +21,7 @@
         .au-pr:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
         .au-campos { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; margin-top: 0.35rem; }
         .au-campos label { font-size: 0.75rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.15rem; }
-        .au-campos select, .au-campos input[type=text] { padding: 0.3rem; border: 1px solid #cbd5e0; border-radius: 5px; font-size: 0.82rem; }
+        .au-campos select, .au-campos input[type=text], .au-campos input[type=search] { padding: 0.3rem; border: 1px solid #cbd5e0; border-radius: 5px; font-size: 0.82rem; }
         .au-btn { padding: 0.3rem 0.8rem; border-radius: 5px; border: 0; background: #3182ce; color: #fff; font-weight: 600; cursor: pointer; }
         .au-ok { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #2f855a; color: #fff; padding: 0.75rem 1.1rem; border-radius: 6px; font-weight: 600; display: none; }
         .au-vacio { color: #2f855a; font-weight: 600; padding: 1rem 0; }
@@ -40,7 +40,7 @@
             .au-tabla, .au-tabla tbody, .au-tabla tr, .au-tabla td { display: block; width: 100%; }
             .au-tabla tr { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 0.7rem; padding: 0.3rem 0; }
             .au-tabla td { border: 0 !important; padding: 0.25rem 0.7rem !important; }
-            .au-campos label, .au-campos select, .au-campos input[type=text] { width: 100%; }
+            .au-campos label, .au-campos select, .au-campos input[type=text], .au-campos input[type=search] { width: 100%; }
             .au-btn { width: 100%; padding: 0.55rem; }
         }
     </style>
@@ -122,6 +122,7 @@
                 datos.turnos.map(t => `<tr><td>${t.tratamiento ? `<b>Tratamiento</b><div class="au-sub">${t.tratamiento.sesiones} sesión(es) sin autorizar<br>del ${fechaAR(t.tratamiento.desde)} al ${fechaAR(t.tratamiento.hasta)}</div>` : `<b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}`}<div class="au-sub">${esc(t.agenda)}</div></td>
                     <td><b>${esc(t.paciente)}</b><div class="au-sub">DNI ${esc(t.dni)} · ${esc(t.obra_social || 'Sin obra social')}</div></td>
                     <td>${t.practicas.map(p => fila(t, p)).join('')}</td></tr>`).join('') + '</tbody></table>';
+            aplicarFiltros();
         }
 
         function fila(t, p) {
@@ -135,10 +136,11 @@
             const esTac = !t.tratamiento && /TAC|TOMOGRAF/i.test(p.practica);
             const capitada = cod && (cod.capitada || (cod.marca_capitada && st.capitado)), pactado = cod && cod.valor_por_practica && !st.capitado;
             const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+            const busca = lista.length > 6 ? `<input type="search" data-k="${k}" data-ck="${ck}" data-f="buscod" value="${esc(st._busca || '')}" placeholder="Buscar código o práctica (ej: 34.02, tórax)" autocomplete="off"><span class="cod-info" style="font-size:0.72rem;color:#718096"></span>` : '';
             const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}
                 <div class="au-campos">
-                    <label>Código autorizado${capitada ? ' (opcional: capitada)' : ''}${sel}</label>
+                    <label>Código autorizado${capitada ? ' (opcional: capitada)' : ''}${busca}${sel}</label>
                     <label>N° de autorización<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
                     ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="capitado" ${st.capitado ? 'checked' : ''}> Capitada (no se factura)</span></label>` : ''}
                     ${pactado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-k="${k}" data-f="valor" value="${esc(st.valor_txt || '')}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ''}
@@ -147,6 +149,40 @@
                 </div></div>`;
         }
 
+
+        // Buscador de códigos: filtra la lista por código o descripción (sin acentos, sin puntos).
+        function codNorm(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[.\s-]+/g, " ").trim(); }
+        function codFiltrar(inp, sel) {
+            if (!inp || !sel) return [];
+            const q = codNorm(inp.value), qs = q.replace(/ /g, "");
+            const vis = [];
+            for (const o of sel.options) {
+                if (!o.value || o.value === "otro") { o.hidden = false; continue; }
+                const t = codNorm(o.textContent), ok = !q || t.includes(q) || t.replace(/ /g, "").includes(qs);
+                o.hidden = !ok; if (ok) vis.push(o);
+            }
+            const info = inp.parentElement && inp.parentElement.querySelector(".cod-info");
+            if (info) info.textContent = q ? (vis.length ? vis.length + " código(s): tocá el que corresponde" : "Sin coincidencias") : "";
+            // Mientras se busca, las coincidencias quedan a la vista como lista abierta.
+            const ph = sel.querySelector('option[value=""]');
+            if (q) { if (ph) ph.hidden = true; sel.size = Math.min(Math.max(vis.length + (sel.querySelector('option[value="otro"]') ? 1 : 0), 2), 8); }
+            else { if (ph) ph.hidden = false; sel.size = 1; }
+            const actual = sel.selectedOptions[0];
+            sel.dataset.oculto = actual && actual.hidden ? "1" : "";
+            if (actual && actual.hidden) sel.selectedIndex = -1;
+            return vis;
+        }
+        function aplicarFiltros() {
+            document.querySelectorAll('input[data-f="buscod"]').forEach(inp => codFiltrar(inp, document.querySelector(`select[data-k="${inp.dataset.k}"][data-f="codsel"]`)));
+        }
+        document.addEventListener('keydown', ev => {
+            const el = ev.target;
+            if (!el || !el.dataset || el.dataset.f !== 'buscod' || ev.key !== 'Enter') return;
+            ev.preventDefault();
+            const sel = document.querySelector(`select[data-k="${el.dataset.k}"][data-f="codsel"]`);
+            const vis = codFiltrar(el, sel);
+            if (vis.length) { sel.value = vis[0].value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
         document.addEventListener('change', ev => {
             const el = ev.target, k = el.dataset && el.dataset.k;
             if (!k) return;
@@ -160,6 +196,16 @@
             if (!k) return;
             if (el.dataset.f === 'codigo') { estado[k].codigo = el.value.trim(); estado[k].codigo_ref = null; estado[k]._tocado = true; }
             if (el.dataset.f === 'nro') estado[k].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === 'buscod') {
+                estado[k]._busca = el.value;
+                const sel = document.querySelector(`select[data-k="${k}"][data-f="codsel"]`);
+                const vis = codFiltrar(el, sel);
+                if (sel.dataset.oculto) Object.assign(estado[k], { _tocado: true, codigo_ref: null, codigo: '', codigo_descripcion: null });
+                if (vis.length === 1 && sel.value !== vis[0].value) {
+                    const c = ((codigos[el.dataset.ck] || {}).codigos || []).find(x => String(x.id) === vis[0].value);
+                    if (c) { sel.value = vis[0].value; Object.assign(estado[k], { _tocado: true, codigo_ref: c.id, codigo: c.codigo, codigo_descripcion: c.descripcion }); }
+                }
+            }
             if (el.dataset.f === 'valor') { estado[k].valor_txt = el.value; estado[k].valor_pactado = importe(el.value); }
         });
         function importe(t) {   // "150.000,50" o "150000.50" -> 150000.5

@@ -72,7 +72,7 @@
         .aut-row .aut-opts { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
         .aut-row .aut-campos { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.5rem; align-items: flex-end; }
         .aut-row .aut-campos label { font-size: 0.8rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.2rem; }
-        .aut-row select, .aut-row input[type=text] { padding: 0.4rem; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.9rem; }
+        .aut-row select, .aut-row input[type=text], .aut-row input[type=search] { padding: 0.4rem; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.9rem; }
         .aut-aviso { font-size: 0.8rem; color: #b7791f; margin-top: 0.3rem; }
         .aut-row .aut-opts label { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 0.35rem; font-weight: 500; margin: 0; }
         .aut-row input[type=radio], .aut-row input[type=checkbox] { width: auto !important; margin: 0; }
@@ -994,8 +994,9 @@
                         ? `<select data-p="${p.id}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? "selected" : ""}>${autEsc(c.codigo)} · ${autEsc(c.descripcion)}${c.habitual ? " ★" : ""}</option>`).join("")}<option value="otro" ${st.codigo && !st.codigo_ref ? "selected" : ""}>Otro (escribir)</option></select>`
                         : "";
                     const manual = !lista.length || (st.codigo && !st.codigo_ref) || st._otro;
+                    const busca = lista.length > 6 ? `<input type="search" data-p="${p.id}" data-f="buscod" value="${autEsc(st._busca || "")}" placeholder="Buscar código o práctica (ej: 34.02, tórax)" autocomplete="off" style="margin-bottom:0.25rem"><span class="cod-info" style="font-size:0.72rem;color:#718096"></span>` : "";
                     campos = `<div class="aut-campos">
-                        <label>Código autorizado${cod && (cod.capitada || st.capitado) ? " (opcional: capitada)" : ""}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
+                        <label>Código autorizado${cod && (cod.capitada || st.capitado) ? " (opcional: capitada)" : ""}${busca}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
                         <label>N° de autorización<input type="text" data-p="${p.id}" data-f="nro" value="${autEsc(st.nro_autorizacion || "")}" maxlength="60"></label>
                         ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="capitado" ${st.capitado ? "checked" : ""}> Capitada (no se factura)</span></label>` : ""}
                         ${cod && cod.valor_por_practica && !st.capitado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-p="${p.id}" data-f="valor" value="${autEsc(st.valor_txt || "")}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ""}
@@ -1011,7 +1012,39 @@
                         <label><input type="radio" name="aut_${p.id}" data-p="${p.id}" data-f="estado" value="pendiente" ${st.estado === "pendiente" ? "checked" : ""}> Pendiente</label>
                     </div>${campos}</div>`;
             }).join("");
+            lista.querySelectorAll('input[data-f="buscod"]').forEach(inp => codFiltrar(inp, lista.querySelector(`select[data-p="${inp.dataset.p}"][data-f="codsel"]`)));
         }
+        // Buscador de códigos: filtra la lista por código o descripción (sin acentos, sin puntos).
+        function codNorm(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[.\s-]+/g, " ").trim(); }
+        function codFiltrar(inp, sel) {
+            if (!inp || !sel) return [];
+            const q = codNorm(inp.value), qs = q.replace(/ /g, "");
+            const vis = [];
+            for (const o of sel.options) {
+                if (!o.value || o.value === "otro") { o.hidden = false; continue; }
+                const t = codNorm(o.textContent), ok = !q || t.includes(q) || t.replace(/ /g, "").includes(qs);
+                o.hidden = !ok; if (ok) vis.push(o);
+            }
+            const info = inp.parentElement && inp.parentElement.querySelector(".cod-info");
+            if (info) info.textContent = q ? (vis.length ? vis.length + " código(s): tocá el que corresponde" : "Sin coincidencias") : "";
+            // Mientras se busca, las coincidencias quedan a la vista como lista abierta.
+            const ph = sel.querySelector('option[value=""]');
+            if (q) { if (ph) ph.hidden = true; sel.size = Math.min(Math.max(vis.length + (sel.querySelector('option[value="otro"]') ? 1 : 0), 2), 8); }
+            else { if (ph) ph.hidden = false; sel.size = 1; }
+            const actual = sel.selectedOptions[0];
+            sel.dataset.oculto = actual && actual.hidden ? "1" : "";
+            if (actual && actual.hidden) sel.selectedIndex = -1;
+            return vis;
+        }
+
+        document.addEventListener('keydown', ev => {   // Enter en el buscador: toma el primer código que coincide
+            const el = ev.target;
+            if (!el || !el.dataset || el.dataset.f !== "buscod" || ev.key !== "Enter") return;
+            ev.preventDefault();
+            const sel = document.querySelector(`#aut_lista select[data-p="${el.dataset.p}"][data-f="codsel"]`);
+            const vis = codFiltrar(el, sel);
+            if (vis.length) { sel.value = vis[0].value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
         document.addEventListener('change', ev => {
             const el = ev.target, pid = el && el.dataset ? el.dataset.p : null;
             if (el && el.id === 'obra_social_input') { renderAutorizaciones(); return; }
@@ -1041,6 +1074,17 @@
             if (!pid || !autState[pid]) return;
             if (el.dataset.f === "codigo") { autState[pid].codigo = el.value.trim(); autState[pid].codigo_ref = null; autState[pid].codigo_descripcion = null; }
             if (el.dataset.f === "nro") autState[pid].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === "buscod") {
+                autState[pid]._busca = el.value;
+                const sel = document.querySelector(`#aut_lista select[data-p="${pid}"][data-f="codsel"]`);
+                const vis = codFiltrar(el, sel);
+                if (sel.dataset.oculto) Object.assign(autState[pid], { codigo_ref: null, codigo: "", codigo_descripcion: null });
+                if (vis.length === 1 && sel.value !== vis[0].value) {   // una sola coincidencia: queda elegida
+                    const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
+                    const c = ((autCodigos[os + "|" + pid] || {}).codigos || []).find(x => String(x.id) === vis[0].value);
+                    if (c) { sel.value = vis[0].value; Object.assign(autState[pid], { _otro: false, codigo_ref: c.id, codigo: c.codigo, codigo_descripcion: c.descripcion }); }
+                }
+            }
             if (el.dataset.f === "valor") { autState[pid].valor_txt = el.value; autState[pid].valor_pactado = autImporte(el.value); }
         });
         function autImporte(t) {   // "150.000,50" o "150000.50" -> 150000.5
