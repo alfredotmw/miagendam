@@ -71,7 +71,7 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
     os_id = _os_id(db, obra_social_id, obra_social)
     base, token = os.getenv("FACTURACION_URL"), os.getenv("FACTURACION_TOKEN")
     vacio = {"disponible": False, "codigos": [], "contraste": [], "radioterapia": False,
-             "valor_por_practica": False, "capitada": False}
+             "valor_por_practica": False, "capitada": False, "marca_capitada": False}
     if not os_id or not base or not token:
         return vacio
     try:
@@ -82,7 +82,7 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
         data = r.json()
         return {"disponible": True, "codigos": data.get("codigos", []), "contraste": data.get("contraste", []),
                 "radioterapia": bool(data.get("radioterapia")), "valor_por_practica": bool(data.get("valor_por_practica")),
-                "capitada": bool(data.get("capitada"))}
+                "capitada": bool(data.get("capitada")), "marca_capitada": bool(data.get("marca_capitada"))}
     except Exception as e:  # facturación caída o lenta: se carga a mano
         print(f"[AUTORIZACIONES] facturación no respondió: {e}")
         return vacio
@@ -101,6 +101,7 @@ class AutorizacionIn(BaseModel):
     contraste_ref: Optional[int] = None
     motivo: Optional[str] = Field(default=None, max_length=120)
     valor_pactado: Optional[float] = Field(default=None, ge=0, le=9999999999)
+    capitado: bool = False
 
 
 def _validar(a: AutorizacionIn) -> AutorizacionIn:
@@ -108,14 +109,17 @@ def _validar(a: AutorizacionIn) -> AutorizacionIn:
     a.nro_autorizacion = (a.nro_autorizacion or "").strip() or None
     a.motivo = (a.motivo or "").strip() or None
     if a.estado == "autorizada":
-        # El código lo exige la pantalla salvo en obras sociales capitadas (no llevan código ni valor).
-        if not a.nro_autorizacion:
+        # El código lo exige la pantalla salvo en capitadas (no llevan código ni valor).
+        if not a.nro_autorizacion and not a.capitado:
             raise HTTPException(422, "Si está autorizada, cargá el número de autorización.")
         a.motivo = None
+        if a.capitado:
+            a.valor_pactado = None
     else:
         if not a.motivo:
             raise HTTPException(422, "Si queda pendiente, indicá el motivo.")
         a.valor_pactado = None
+        a.capitado = False
     return a
 
 
@@ -125,6 +129,7 @@ def _salida(f: TurnoAutorizacion) -> dict:
             "nro_autorizacion": f.nro_autorizacion, "contraste_codigo": f.contraste_codigo,
             "contraste_ref": f.contraste_ref, "motivo": f.motivo,
             "valor_pactado": float(f.valor_pactado) if f.valor_pactado is not None else None,
+            "capitado": bool(f.capitado),
             "fecha_carga": f.fecha_carga.isoformat() if f.fecha_carga else None}
 
 

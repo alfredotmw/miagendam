@@ -995,9 +995,10 @@
                         : "";
                     const manual = !lista.length || (st.codigo && !st.codigo_ref) || st._otro;
                     campos = `<div class="aut-campos">
-                        <label>Código autorizado${cod && cod.capitada ? " (opcional: capitada)" : ""}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
+                        <label>Código autorizado${cod && (cod.capitada || st.capitado) ? " (opcional: capitada)" : ""}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
                         <label>N° de autorización<input type="text" data-p="${p.id}" data-f="nro" value="${autEsc(st.nro_autorizacion || "")}" maxlength="60"></label>
-                        ${cod && cod.valor_por_practica ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-p="${p.id}" data-f="valor" value="${autEsc(st.valor_txt || "")}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ""}
+                        ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="capitado" ${st.capitado ? "checked" : ""}> Capitada (no se factura)</span></label>` : ""}
+                        ${cod && cod.valor_por_practica && !st.capitado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-p="${p.id}" data-f="valor" value="${autEsc(st.valor_txt || "")}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ""}
                         ${esTac ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="contraste" ${st.contraste ? "checked" : ""}> Con contraste autorizado</span>${st.contraste && cod && cod.contraste && cod.contraste.length ? `<select data-p="${p.id}" data-f="contsel">${cod.contraste.map(c => `<option value="${c.id}" ${String(st.contraste_ref) === String(c.id) ? "selected" : ""}>${autEsc(c.codigo)} · ${autEsc(c.descripcion)}</option>`).join("")}</select>` : ""}</label>` : ""}
                     </div>${cod && !cod.disponible && os ? '<div class="aut-aviso">No se pudo traer la lista de códigos: escribilo a mano.</div>' : ""}`;
                 } else if (st.estado === "pendiente") {
@@ -1031,6 +1032,7 @@
             }
             else if (f === "contsel") { const c = (cod.contraste || []).find(x => String(x.id) === el.value); st.contraste_ref = c ? c.id : null; st.contraste_codigo = c ? c.codigo : "CONTRASTE"; }
             else if (f === "motivo") st.motivo = el.value;
+            else if (f === "capitado") st.capitado = el.checked;
             else return;
             renderAutorizaciones();
         });
@@ -1062,9 +1064,10 @@
                 const st = autState[id] || {}, p = (allPracticas || []).find(x => x.id === id) || { nombre: "la práctica" };
                 if (!st.estado) return `Indicá si "${p.nombre}" está autorizada o pendiente.`;
                 const inf = autInfo(id);
-                if (st.estado === "autorizada" && !st.nro_autorizacion) return `Cargá el n° de autorización de "${p.nombre}".`;
-                if (st.estado === "autorizada" && !st.codigo && !inf.capitada) return `Cargá el código autorizado de "${p.nombre}".`;
-                if (st.estado === "autorizada" && inf.valor_por_practica && !(st.valor_pactado >= 0)) return `Cargá el valor autorizado de "${p.nombre}" (esta obra social negocia el valor por práctica).`;
+                const cap = inf.capitada || (inf.marca_capitada && st.capitado);
+                if (st.estado === "autorizada" && !st.nro_autorizacion && !cap) return `Cargá el n° de autorización de "${p.nombre}".`;
+                if (st.estado === "autorizada" && !st.codigo && !cap) return `Cargá el código autorizado de "${p.nombre}".`;
+                if (st.estado === "autorizada" && !cap && inf.valor_por_practica && !(st.valor_pactado >= 0)) return `Cargá el valor autorizado de "${p.nombre}" (esta obra social negocia el valor por práctica).`;
                 if (st.estado === "pendiente" && !st.motivo) return `Indicá el motivo por el que "${p.nombre}" queda pendiente.`;
             }
             return null;
@@ -1075,7 +1078,8 @@
                 return st.estado === "autorizada"
                     ? { practica_id: id, estado: "autorizada", codigo: st.codigo, codigo_ref: st.codigo_ref || null, codigo_descripcion: st.codigo_descripcion || null,
                         nro_autorizacion: st.nro_autorizacion, contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
-                        valor_pactado: autInfo(id).valor_por_practica && st.valor_pactado >= 0 ? st.valor_pactado : null }
+                        valor_pactado: autInfo(id).valor_por_practica && !st.capitado && st.valor_pactado >= 0 ? st.valor_pactado : null,
+                        capitado: !!(autInfo(id).marca_capitada && st.capitado) }
                     : { practica_id: id, estado: "pendiente", motivo: st.motivo };
             });
         }

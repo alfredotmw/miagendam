@@ -26,6 +26,7 @@ class TurnoAutorizacion(Base):
     contraste_ref = Column(Integer, nullable=True)
     motivo = Column(String(120), nullable=True)            # si está pendiente
     valor_pactado = Column(Numeric(14, 2), nullable=True)  # obras sociales con valor negociado por práctica
+    capitado = Column(Boolean, nullable=False, default=False)  # p. ej. PAMI: lo marca la secretaria por turno
     cargado_por_id = Column(Integer, nullable=True)
     fecha_carga = Column(DateTime, nullable=False, default=datetime.now)
     modificado_por_id = Column(Integer, nullable=True)

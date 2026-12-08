@@ -115,13 +115,14 @@
             const lista = cod && cod.codigos ? cod.codigos : [];
             if (!st.codigo && !st._tocado && lista.length) { const h = lista.find(c => c.habitual); if (h) { st.codigo = h.codigo; st.codigo_ref = h.id; st.codigo_descripcion = h.descripcion; } }
             const esTac = !t.tratamiento && /TAC|TOMOGRAF/i.test(p.practica);
-            const capitada = cod && cod.capitada, pactado = cod && cod.valor_por_practica;
+            const capitada = cod && (cod.capitada || (cod.marca_capitada && st.capitado)), pactado = cod && cod.valor_por_practica && !st.capitado;
             const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
             const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}
                 <div class="au-campos">
                     <label>Código autorizado${capitada ? ' (opcional: capitada)' : ''}${sel}</label>
                     <label>N° de autorización<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
+                    ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="capitado" ${st.capitado ? 'checked' : ''}> Capitada (no se factura)</span></label>` : ''}
                     ${pactado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-k="${k}" data-f="valor" value="${esc(st.valor_txt || '')}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ''}
                     ${esTac ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="contraste" ${st.contraste ? 'checked' : ''}> Con contraste</span></label>` : ''}
                     <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}" data-ck="${ck}">${t.tratamiento ? 'Guardar en las ' + t.tratamiento.sesiones + ' sesiones' : 'Guardar'}</button>
@@ -133,6 +134,7 @@
             if (!k) return;
             const st = estado[k], cod = codigos[el.dataset.ck] || {};
             if (el.dataset.f === 'codsel') { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._tocado = true; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ''; st.codigo_descripcion = c ? c.descripcion : null; }
+            if (el.dataset.f === 'capitado') { st.capitado = el.checked; pintar(); return; }
             if (el.dataset.f === 'contraste') { st.contraste = el.checked; const c = el.checked && cod.contraste && cod.contraste.length ? cod.contraste[0] : null; st.contraste_ref = c ? c.id : null; st.contraste_codigo = el.checked ? (c ? c.codigo : 'CONTRASTE') : null; }
         });
         document.addEventListener('input', ev => {
@@ -154,13 +156,14 @@
             const b = ev.target.closest('.au-btn');
             if (!b) return;
             const st = estado[b.dataset.t + '|' + b.dataset.p], inf = codigos[b.dataset.ck] || {};
-            if (!st.nro_autorizacion) return alert('Cargá el n° de autorización.');
-            if (!st.codigo && !inf.capitada) return alert('Cargá el código autorizado.');
-            if (inf.valor_por_practica && !(st.valor_pactado >= 0)) return alert('Cargá el valor autorizado: esta obra social negocia el valor por práctica.');
+            const cap = inf.capitada || (inf.marca_capitada && st.capitado);
+            if (!st.nro_autorizacion && !cap) return alert('Cargá el n° de autorización.');
+            if (!st.codigo && !cap) return alert('Cargá el código autorizado.');
+            if (!cap && inf.valor_por_practica && !(st.valor_pactado >= 0)) return alert('Cargá el valor autorizado: esta obra social negocia el valor por práctica.');
             const aut = { practica_id: +b.dataset.p, estado: 'autorizada', codigo: st.codigo || null, codigo_ref: st.codigo_ref || null,
                 codigo_descripcion: st.codigo_descripcion || null, nro_autorizacion: st.nro_autorizacion,
                 contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
-                valor_pactado: inf.valor_por_practica ? st.valor_pactado : null };
+                valor_pactado: inf.valor_por_practica && !cap ? st.valor_pactado : null, capitado: !!(inf.marca_capitada && st.capitado) };
             const t = datos.turnos.find(x => String(x.turno_id) === b.dataset.t);
             b.disabled = true;
             const r = t && t.tratamiento

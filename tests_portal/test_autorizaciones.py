@@ -130,3 +130,12 @@ def test_capitada_sin_codigo(client):
     assert r.status_code == 200
     r = client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["tac"], "estado": "autorizada"}])
     assert r.status_code == 422
+
+
+def test_capitada_marcada_por_turno(client):
+    t = client.ids["turno"]
+    r = client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["abd"], "estado": "autorizada",
+                                                          "capitado": True, "valor_pactado": 10}])
+    assert r.status_code == 200
+    v = {a["practica_id"]: a for a in client.get(f"/turnos/{t}/autorizaciones").json()}[client.ids["abd"]]
+    assert v["capitado"] is True and v["valor_pactado"] is None
