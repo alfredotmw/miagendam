@@ -64,6 +64,19 @@
         .checkbox-item label:hover {
             border-color: #cbd5e0;
         }
+        /* Autorización de la obra social */
+        .aut-row { border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.75rem; margin-top: 0.5rem; background: #f8fafc; }
+        .aut-row.ok { border-color: #9ae6b4; background: #f0fff4; }
+        .aut-row.pend { border-color: #fbd38d; background: #fffaf0; }
+        .aut-row .aut-tit { font-weight: 600; margin-bottom: 0.4rem; }
+        .aut-row .aut-opts { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+        .aut-row .aut-campos { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.5rem; align-items: flex-end; }
+        .aut-row .aut-campos label { font-size: 0.8rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.2rem; }
+        .aut-row select, .aut-row input[type=text] { padding: 0.4rem; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.9rem; }
+        .aut-aviso { font-size: 0.8rem; color: #b7791f; margin-top: 0.3rem; }
+        .aut-row .aut-opts label { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 0.35rem; font-weight: 500; margin: 0; }
+        .aut-row input[type=radio], .aut-row input[type=checkbox] { width: auto !important; margin: 0; }
+        .aut-row .aut-campos label span { display: inline-flex; align-items: center; gap: 0.35rem; }
     </style>
 </head>
 
@@ -289,6 +302,13 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+
+                    <!-- Autorización de la obra social (por práctica) -->
+                    <div class="form-group" id="aut_box" style="margin-top: 1rem; display: none;">
+                        <label>Autorización de la obra social *</label>
+                        <p style="color:#718096; font-size:0.85rem; margin:0.2rem 0 0;">Validá cada práctica al dar el turno. Si todavía no se puede, marcala como pendiente e indicá el motivo.</p>
+                        <div id="aut_lista"></div>
                     </div>
 
                     <!-- Checkbox Seguimiento Radioterapia (HIDDEN: Triggered manually from Agendas) -->
@@ -588,6 +608,7 @@
             } else {
                 card.classList.remove('selected');
             }
+            renderAutorizaciones();
         }
 
         function filterPracticesByName() {
@@ -925,6 +946,144 @@
             }
         }
 
+        // ---------- Autorización de la obra social ----------
+        const autState = {};          // practica_id -> datos cargados
+        const autCodigos = {};        // "obra social|practica" -> respuesta de facturación
+        const AUT_MOTIVOS = ["En auditoría de la obra social", "Falta la orden o la credencial", "Particular / no corresponde", "Otro"];
+        function autEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+        // TAC de marcación y TAC de control RT no se facturan: no llevan autorización.
+        function autNoFacturable(nombre) {
+            const t = String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ");
+            return /MARCACION/.test(t) || /\bCONTROL (DE )?(RT|R T|RADIOTERAPIA)\b/.test(t);
+        }
+        function autPracticas() {
+            return Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => {
+                const p = (allPracticas || []).find(x => x.id === parseInt(cb.value)) || { id: parseInt(cb.value), nombre: "Práctica " + cb.value };
+                return p;
+            }).filter(p => !autNoFacturable(p.nombre));
+        }
+        async function autCargarCodigos(p) {
+            const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
+            const k = os + "|" + p.id;
+            if (autCodigos[k] !== undefined) return autCodigos[k];
+            autCodigos[k] = null;
+            try {
+                const r = await fetch(`/turnos/autorizaciones/codigos?practica_id=${p.id}&obra_social=${encodeURIComponent(os)}`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
+                autCodigos[k] = r.ok ? await r.json() : { disponible: false, codigos: [], contraste: [] };
+            } catch (e) { autCodigos[k] = { disponible: false, codigos: [], contraste: [] }; }
+            const st = autState[p.id];
+            const hab = (autCodigos[k].codigos || []).find(c => c.habitual);
+            if (st && !st.codigo && hab) { st.codigo = hab.codigo; st.codigo_ref = hab.id; st.codigo_descripcion = hab.descripcion; }
+            renderAutorizaciones();
+            return autCodigos[k];
+        }
+        function renderAutorizaciones() {
+            const box = document.getElementById('aut_box'), lista = document.getElementById('aut_lista');
+            const ps = autPracticas();
+            box.style.display = ps.length ? '' : 'none';
+            const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
+            lista.innerHTML = ps.map(p => {
+                const st = autState[p.id] = autState[p.id] || { estado: null };
+                const k = os + "|" + p.id, cod = autCodigos[k];
+                if (cod === undefined && os) autCargarCodigos(p);
+                const esTac = /TOMOGRAF|^TAC\b|\bTAC\b/i.test(p.categoria + " " + p.nombre);
+                let campos = "";
+                if (st.estado === "autorizada") {
+                    const lista = cod && cod.codigos ? cod.codigos : [];
+                    const sel = lista.length
+                        ? `<select data-p="${p.id}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? "selected" : ""}>${autEsc(c.codigo)} · ${autEsc(c.descripcion)}${c.habitual ? " ★" : ""}</option>`).join("")}<option value="otro" ${st.codigo && !st.codigo_ref ? "selected" : ""}>Otro (escribir)</option></select>`
+                        : "";
+                    const manual = !lista.length || (st.codigo && !st.codigo_ref) || st._otro;
+                    campos = `<div class="aut-campos">
+                        <label>Código autorizado${cod && (cod.capitada || st.capitado) ? " (opcional: capitada)" : ""}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
+                        <label>N° de autorización<input type="text" data-p="${p.id}" data-f="nro" value="${autEsc(st.nro_autorizacion || "")}" maxlength="60"></label>
+                        ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="capitado" ${st.capitado ? "checked" : ""}> Capitada (no se factura)</span></label>` : ""}
+                        ${cod && cod.valor_por_practica && !st.capitado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-p="${p.id}" data-f="valor" value="${autEsc(st.valor_txt || "")}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ""}
+                        ${esTac ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="contraste" ${st.contraste ? "checked" : ""}> Con contraste autorizado</span>${st.contraste && cod && cod.contraste && cod.contraste.length ? `<select data-p="${p.id}" data-f="contsel">${cod.contraste.map(c => `<option value="${c.id}" ${String(st.contraste_ref) === String(c.id) ? "selected" : ""}>${autEsc(c.codigo)} · ${autEsc(c.descripcion)}</option>`).join("")}</select>` : ""}</label>` : ""}
+                    </div>${cod && !cod.disponible && os ? '<div class="aut-aviso">No se pudo traer la lista de códigos: escribilo a mano.</div>' : ""}`;
+                } else if (st.estado === "pendiente") {
+                    campos = `<div class="aut-campos"><label>Motivo<select data-p="${p.id}" data-f="motivo"><option value="">— Elegir —</option>${AUT_MOTIVOS.map(m => `<option ${st.motivo === m ? "selected" : ""}>${m}</option>`).join("")}</select></label></div>`;
+                }
+                return `<div class="aut-row ${st.estado === "autorizada" ? "ok" : st.estado === "pendiente" ? "pend" : ""}">
+                    <div class="aut-tit">${autEsc(p.nombre)}${cod && cod.radioterapia ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· una sola autorización para todo el tratamiento (se guarda en cada sesión)</span>' : ""}</div>
+                    <div class="aut-opts">
+                        <label><input type="radio" name="aut_${p.id}" data-p="${p.id}" data-f="estado" value="autorizada" ${st.estado === "autorizada" ? "checked" : ""}> Autorizada</label>
+                        <label><input type="radio" name="aut_${p.id}" data-p="${p.id}" data-f="estado" value="pendiente" ${st.estado === "pendiente" ? "checked" : ""}> Pendiente</label>
+                    </div>${campos}</div>`;
+            }).join("");
+        }
+        document.addEventListener('change', ev => {
+            const el = ev.target, pid = el && el.dataset ? el.dataset.p : null;
+            if (el && el.id === 'obra_social_input') { renderAutorizaciones(); return; }
+            if (!pid) return;
+            const st = autState[pid];
+            const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
+            const cod = autCodigos[os + "|" + pid] || {};
+            const f = el.dataset.f;
+            if (f === "estado") st.estado = el.value;
+            else if (f === "codsel") {
+                if (el.value === "otro") { st.codigo_ref = null; st.codigo = ""; st._otro = true; }
+                else { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._otro = false; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ""; st.codigo_descripcion = c ? c.descripcion : null; }
+            }
+            else if (f === "contraste") {
+                st.contraste = el.checked;
+                const c = el.checked && cod.contraste && cod.contraste.length ? cod.contraste[0] : null;
+                st.contraste_ref = c ? c.id : null; st.contraste_codigo = el.checked ? (c ? c.codigo : "CONTRASTE") : null;
+            }
+            else if (f === "contsel") { const c = (cod.contraste || []).find(x => String(x.id) === el.value); st.contraste_ref = c ? c.id : null; st.contraste_codigo = c ? c.codigo : "CONTRASTE"; }
+            else if (f === "motivo") st.motivo = el.value;
+            else if (f === "capitado") st.capitado = el.checked;
+            else return;
+            renderAutorizaciones();
+        });
+        document.addEventListener('input', ev => {
+            const el = ev.target, pid = el && el.dataset ? el.dataset.p : null;
+            if (!pid || !autState[pid]) return;
+            if (el.dataset.f === "codigo") { autState[pid].codigo = el.value.trim(); autState[pid].codigo_ref = null; autState[pid].codigo_descripcion = null; }
+            if (el.dataset.f === "nro") autState[pid].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === "valor") { autState[pid].valor_txt = el.value; autState[pid].valor_pactado = autImporte(el.value); }
+        });
+        function autImporte(t) {   // "150.000,50" o "150000.50" -> 150000.5
+            t = String(t || "").trim().replace(/[$\s]/g, "");
+            if (!t) return null;
+            if (t.indexOf(",") >= 0) t = t.replace(/\./g, "").replace(",", ".");
+            else if ((t.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(t)) t = t.replace(/\./g, "");
+            const v = parseFloat(t);
+            return isFinite(v) && v >= 0 ? v : NaN;
+        }
+        function autInfo(id) {
+            const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
+            return autCodigos[os + "|" + id] || {};
+        }
+        document.getElementById('obra_social_input').addEventListener('input', () => { clearTimeout(window._autT); window._autT = setTimeout(renderAutorizaciones, 600); });
+        function autIds(practicasIds) {
+            return practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !(p && autNoFacturable(p.nombre)); });
+        }
+        function autValidar(practicasIds) {
+            for (const id of autIds(practicasIds)) {
+                const st = autState[id] || {}, p = (allPracticas || []).find(x => x.id === id) || { nombre: "la práctica" };
+                if (!st.estado) return `Indicá si "${p.nombre}" está autorizada o pendiente.`;
+                const inf = autInfo(id);
+                const cap = inf.capitada || (inf.marca_capitada && st.capitado);
+                if (st.estado === "autorizada" && !st.nro_autorizacion && !cap) return `Cargá el n° de autorización de "${p.nombre}".`;
+                if (st.estado === "autorizada" && !st.codigo && !cap) return `Cargá el código autorizado de "${p.nombre}".`;
+                if (st.estado === "autorizada" && !cap && inf.valor_por_practica && !(st.valor_pactado >= 0)) return `Cargá el valor autorizado de "${p.nombre}" (esta obra social negocia el valor por práctica).`;
+                if (st.estado === "pendiente" && !st.motivo) return `Indicá el motivo por el que "${p.nombre}" queda pendiente.`;
+            }
+            return null;
+        }
+        function autPayload(practicasIds) {
+            return autIds(practicasIds).map(id => {
+                const st = autState[id];
+                return st.estado === "autorizada"
+                    ? { practica_id: id, estado: "autorizada", codigo: st.codigo, codigo_ref: st.codigo_ref || null, codigo_descripcion: st.codigo_descripcion || null,
+                        nro_autorizacion: st.nro_autorizacion, contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
+                        valor_pactado: autInfo(id).valor_por_practica && !st.capitado && st.valor_pactado >= 0 ? st.valor_pactado : null,
+                        capitado: !!(autInfo(id).marca_capitada && st.capitado) }
+                    : { practica_id: id, estado: "pendiente", motivo: st.motivo };
+            });
+        }
+
         async function submitForm() {
             // Validation
             const dni = document.getElementById('dni').value;
@@ -950,6 +1109,8 @@
 
             const practicasIds = Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => parseInt(cb.value));
             if (practicasIds.length === 0) return alert('Seleccione al menos una práctica');
+            const autError = autValidar(practicasIds);
+            if (autError) { document.getElementById('aut_box').scrollIntoView({ block: 'center' }); return alert(autError); }
 
             // Dates
             const selectedDates = [];
@@ -1094,7 +1255,18 @@
                         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
                         body: JSON.stringify(turnoData)
                     });
-                    if (tRes.ok) successCount++;
+                    if (tRes.ok) {
+                        successCount++;
+                        if (autIds(practicasIds).length) try {
+                            const tNuevo = await tRes.json();
+                            const aRes = await fetch(`/turnos/${tNuevo.id}/autorizaciones`, {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                                body: JSON.stringify(autPayload(practicasIds))
+                            });
+                            if (!aRes.ok) window._autFallo = true;
+                        } catch (e) { window._autFallo = true; }
+                    }
                     else {
                         const tErr = await tRes.text();
                         console.error('Error creando turno:', tErr);
@@ -1105,6 +1277,7 @@
 
                 if (successCount > 0) {
                     let msg = `✅ ${successCount} Turno(s) creado(s) con éxito!`;
+                    if (window._autFallo) msg += `\n⚠️ El turno quedó creado pero no se pudo guardar la autorización: cargala desde "Autorizaciones".`;
                     if (errorCount > 0) msg += `\n⚠️ ${errorCount} fallaron: ${lastError}`;
                     alert(msg);
                     window.location.href = '/static/dashboard.html';
@@ -1130,6 +1303,7 @@
         document.getElementById('agenda_id').addEventListener('change', () => {
             filtrarPracticas();
             toggleSpecialFields();
+            renderAutorizaciones();
         });
         loadData();
     </script>
