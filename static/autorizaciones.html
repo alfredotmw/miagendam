@@ -25,6 +25,24 @@
         .au-btn { padding: 0.3rem 0.8rem; border-radius: 5px; border: 0; background: #3182ce; color: #fff; font-weight: 600; cursor: pointer; }
         .au-ok { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #2f855a; color: #fff; padding: 0.75rem 1.1rem; border-radius: 6px; font-weight: 600; display: none; }
         .au-vacio { color: #2f855a; font-weight: 600; padding: 1rem 0; }
+        /* Celular: menú arriba y cada turno como tarjeta */
+        @media (max-width: 760px) {
+            .layout { display: block; }
+            .sidebar { position: static; width: auto; height: auto; min-height: 0; padding: 0.6rem 0.8rem; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+            .sidebar-header { display: none; }
+            .sidebar .nav-menu { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; }
+            .sidebar .nav-item { padding: 0.35rem 0.6rem; font-size: 0.8rem; margin: 0; }
+            .sidebar .logout-btn { width: auto !important; margin: 0 0 0 auto !important; padding: 0.35rem 0.7rem !important; font-size: 0.8rem; }
+            .main-content { margin-left: 0 !important; padding: 0.8rem !important; width: auto !important; }
+            .form-container { padding: 0.9rem !important; }
+            .au-filters .form-group { flex: 1 1 40%; }
+            .au-tabla thead { display: none; }
+            .au-tabla, .au-tabla tbody, .au-tabla tr, .au-tabla td { display: block; width: 100%; }
+            .au-tabla tr { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 0.7rem; padding: 0.3rem 0; }
+            .au-tabla td { border: 0 !important; padding: 0.25rem 0.7rem !important; }
+            .au-campos label, .au-campos select, .au-campos input[type=text] { width: 100%; }
+            .au-btn { width: 100%; padding: 0.55rem; }
+        }
     </style>
 </head>
 
