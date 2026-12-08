@@ -951,11 +951,16 @@
         const autCodigos = {};        // "obra social|practica" -> respuesta de facturación
         const AUT_MOTIVOS = ["En auditoría de la obra social", "Falta la orden o la credencial", "Particular / no corresponde", "Otro"];
         function autEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+        // TAC de marcación y TAC de control RT no se facturan: no llevan autorización.
+        function autNoFacturable(nombre) {
+            const t = String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ");
+            return /MARCACION/.test(t) || /\bCONTROL (DE )?(RT|R T|RADIOTERAPIA)\b/.test(t);
+        }
         function autPracticas() {
             return Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => {
                 const p = (allPracticas || []).find(x => x.id === parseInt(cb.value)) || { id: parseInt(cb.value), nombre: "Práctica " + cb.value };
                 return p;
-            });
+            }).filter(p => !autNoFacturable(p.nombre));
         }
         async function autCargarCodigos(p) {
             const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
@@ -1035,8 +1040,11 @@
             if (el.dataset.f === "nro") autState[pid].nro_autorizacion = el.value.trim();
         });
         document.getElementById('obra_social_input').addEventListener('input', () => { clearTimeout(window._autT); window._autT = setTimeout(renderAutorizaciones, 600); });
+        function autIds(practicasIds) {
+            return practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !(p && autNoFacturable(p.nombre)); });
+        }
         function autValidar(practicasIds) {
-            for (const id of practicasIds) {
+            for (const id of autIds(practicasIds)) {
                 const st = autState[id] || {}, p = (allPracticas || []).find(x => x.id === id) || { nombre: "la práctica" };
                 if (!st.estado) return `Indicá si "${p.nombre}" está autorizada o pendiente.`;
                 if (st.estado === "autorizada" && (!st.codigo || !st.nro_autorizacion)) return `Cargá el código y el n° de autorización de "${p.nombre}".`;
@@ -1045,7 +1053,7 @@
             return null;
         }
         function autPayload(practicasIds) {
-            return practicasIds.map(id => {
+            return autIds(practicasIds).map(id => {
                 const st = autState[id];
                 return st.estado === "autorizada"
                     ? { practica_id: id, estado: "autorizada", codigo: st.codigo, codigo_ref: st.codigo_ref || null, codigo_descripcion: st.codigo_descripcion || null,
@@ -1227,7 +1235,7 @@
                     });
                     if (tRes.ok) {
                         successCount++;
-                        try {
+                        if (autIds(practicasIds).length) try {
                             const tNuevo = await tRes.json();
                             const aRes = await fetch(`/turnos/${tNuevo.id}/autorizaciones`, {
                                 method: 'PUT',

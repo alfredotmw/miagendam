@@ -38,6 +38,12 @@ MOTIVOS = ("En auditoría de la obra social", "Falta la orden o la credencial", 
 ESTADOS_IGNORADOS = ("CANCELADO", "ANULADO", "AUSENTE")
 
 
+def no_facturable(nombre: str) -> bool:
+    """TAC de marcación y TAC de control RT: no se facturan, no llevan autorización."""
+    from routers.estudios_sin_informe import es_marcacion
+    return es_marcacion(nombre)
+
+
 def _rol(current_user: dict) -> str:
     return str(current_user.get("role") or "").upper()
 
@@ -186,6 +192,7 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, db: S
         except HTTPException:
             continue
         practicas = list(t.practicas or []) or ([t.practica] if t.practica else [])
+        practicas = [p for p in practicas if not no_facturable(p.nombre)]
         items = []
         for p in practicas:
             f = auts.get((t.id, p.id))

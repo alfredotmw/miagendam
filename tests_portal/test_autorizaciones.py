@@ -29,7 +29,8 @@ def client():
     ag = Agenda(nombre="TOMOGRAFIA", tipo="TOMOGRAFIA", slot_minutos=20, activo=True)
     tac = Practica(nombre="TAC DE TORAX", categoria="TOMOGRAFIA")
     abd = Practica(nombre="TAC DE ABDOMEN", categoria="TOMOGRAFIA")
-    db.add_all([os_, ag, tac, abd])
+    ctrl = Practica(nombre="TAC DE CONTROL RT", categoria="TOMOGRAFIA")
+    db.add_all([os_, ag, tac, abd, ctrl])
     db.commit()
     pa = Paciente(nombre="PRUEBA", apellido="FICTICIO", dni="99000011", obra_social_id=os_.id)
     db.add(pa)
@@ -39,6 +40,10 @@ def client():
     db.add(t)
     db.commit()
     db.add_all([TurnoPractica(turno_id=t.id, practica_id=tac.id), TurnoPractica(turno_id=t.id, practica_id=abd.id)])
+    t2 = Turno(fecha=manana, hora="10:00:00", duracion=20, paciente_id=pa.id, agenda_id=ag.id, estado="PENDIENTE")
+    db.add(t2)
+    db.commit()
+    db.add(TurnoPractica(turno_id=t2.id, practica_id=ctrl.id))   # no se factura: no pide autorización
     db.commit()
     ids = {"turno": t.id, "tac": tac.id, "abd": abd.id, "os": os_.id}
     db.close()
