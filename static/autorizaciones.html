@@ -101,7 +101,7 @@
             const el = document.getElementById('resultado');
             if (!datos.turnos.length) { el.innerHTML = '<p class="au-vacio">✅ No hay turnos sin autorizar en el período.</p>'; return; }
             el.innerHTML = `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar.</p><table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
-                datos.turnos.map(t => `<tr><td><b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}<div class="au-sub">${esc(t.agenda)}</div></td>
+                datos.turnos.map(t => `<tr><td>${t.tratamiento ? `<b>Tratamiento</b><div class="au-sub">${t.tratamiento.sesiones} sesión(es) sin autorizar<br>del ${fechaAR(t.tratamiento.desde)} al ${fechaAR(t.tratamiento.hasta)}</div>` : `<b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}`}<div class="au-sub">${esc(t.agenda)}</div></td>
                     <td><b>${esc(t.paciente)}</b><div class="au-sub">DNI ${esc(t.dni)} · ${esc(t.obra_social || 'Sin obra social')}</div></td>
                     <td>${t.practicas.map(p => fila(t, p)).join('')}</td></tr>`).join('') + '</tbody></table>';
         }
@@ -114,15 +114,17 @@
             const cod = codigos[ck];
             const lista = cod && cod.codigos ? cod.codigos : [];
             if (!st.codigo && !st._tocado && lista.length) { const h = lista.find(c => c.habitual); if (h) { st.codigo = h.codigo; st.codigo_ref = h.id; st.codigo_descripcion = h.descripcion; } }
-            const esTac = /TAC|TOMOGRAF/i.test(p.practica);
+            const esTac = !t.tratamiento && /TAC|TOMOGRAF/i.test(p.practica);
+            const capitada = cod && cod.capitada, pactado = cod && cod.valor_por_practica;
             const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
             const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}
                 <div class="au-campos">
-                    <label>Código autorizado${sel}</label>
+                    <label>Código autorizado${capitada ? ' (opcional: capitada)' : ''}${sel}</label>
                     <label>N° de autorización<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
+                    ${pactado ? `<label>Valor autorizado ($)<input type="text" inputmode="decimal" data-k="${k}" data-f="valor" value="${esc(st.valor_txt || '')}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ''}
                     ${esTac ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="contraste" ${st.contraste ? 'checked' : ''}> Con contraste</span></label>` : ''}
-                    <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}">Guardar</button>
+                    <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}" data-ck="${ck}">${t.tratamiento ? 'Guardar en las ' + t.tratamiento.sesiones + ' sesiones' : 'Guardar'}</button>
                 </div></div>`;
         }
 
@@ -138,19 +140,34 @@
             if (!k) return;
             if (el.dataset.f === 'codigo') { estado[k].codigo = el.value.trim(); estado[k].codigo_ref = null; estado[k]._tocado = true; }
             if (el.dataset.f === 'nro') estado[k].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === 'valor') { estado[k].valor_txt = el.value; estado[k].valor_pactado = importe(el.value); }
         });
+        function importe(t) {   // "150.000,50" o "150000.50" -> 150000.5
+            t = String(t || '').trim().replace(/[$\s]/g, '');
+            if (!t) return null;
+            if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+            else if ((t.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(t)) t = t.replace(/\./g, '');
+            const v = parseFloat(t);
+            return isFinite(v) && v >= 0 ? v : NaN;
+        }
         document.addEventListener('click', async ev => {
             const b = ev.target.closest('.au-btn');
             if (!b) return;
-            const st = estado[b.dataset.t + '|' + b.dataset.p];
-            if (!st.codigo || !st.nro_autorizacion) return alert('Cargá el código y el n° de autorización.');
+            const st = estado[b.dataset.t + '|' + b.dataset.p], inf = codigos[b.dataset.ck] || {};
+            if (!st.nro_autorizacion) return alert('Cargá el n° de autorización.');
+            if (!st.codigo && !inf.capitada) return alert('Cargá el código autorizado.');
+            if (inf.valor_por_practica && !(st.valor_pactado >= 0)) return alert('Cargá el valor autorizado: esta obra social negocia el valor por práctica.');
+            const aut = { practica_id: +b.dataset.p, estado: 'autorizada', codigo: st.codigo || null, codigo_ref: st.codigo_ref || null,
+                codigo_descripcion: st.codigo_descripcion || null, nro_autorizacion: st.nro_autorizacion,
+                contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
+                valor_pactado: inf.valor_por_practica ? st.valor_pactado : null };
+            const t = datos.turnos.find(x => String(x.turno_id) === b.dataset.t);
             b.disabled = true;
-            const r = await fetch(`/turnos/${b.dataset.t}/autorizaciones`, {
-                method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
-                body: JSON.stringify([{ practica_id: +b.dataset.p, estado: 'autorizada', codigo: st.codigo, codigo_ref: st.codigo_ref || null,
-                    codigo_descripcion: st.codigo_descripcion || null, nro_autorizacion: st.nro_autorizacion,
-                    contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null }])
-            });
+            const r = t && t.tratamiento
+                ? await fetch('/turnos/autorizaciones/tratamiento', { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ turno_ids: t.tratamiento.turno_ids, autorizacion: aut }) })
+                : await fetch(`/turnos/${b.dataset.t}/autorizaciones`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
+                    body: JSON.stringify([aut]) });
             b.disabled = false;
             if (!r.ok) return alert((await r.json().catch(() => ({}))).detail || 'No se pudo guardar.');
             const ok = document.getElementById('ok'); ok.style.display = 'block'; setTimeout(() => ok.style.display = 'none', 1800);

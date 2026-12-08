@@ -91,3 +91,42 @@ def test_recepcion_puede_y_medico_no(client):
     r = client.put(f"/turnos/{client.ids['turno']}/autorizaciones", json=[])
     assert r.status_code == 403
     main.app.dependency_overrides[get_current_user] = lambda: USER
+
+
+def test_radioterapia_un_renglon_y_una_autorizacion_por_tratamiento(client):
+    db = SessionLocal()
+    ag = Agenda(nombre="RADIOTERAPIA SAN MARTIN", tipo="RADIOTERAPIA", slot_minutos=15, activo=True)
+    pr = Practica(nombre="RADIOTERAPIA 3D", categoria="RADIOTERAPIA")
+    pa = Paciente(nombre="RT", apellido="FICTICIO", dni="99000022", obra_social_id=client.ids["os"])
+    db.add_all([ag, pr, pa])
+    db.commit()
+    base = datetime.combine(date.today() + timedelta(days=1), datetime.min.time()).replace(hour=8)
+    ses = []
+    for i in range(12):   # 12 sesiones: algunas caen fuera de la semana que muestra la lista
+        t = Turno(fecha=base + timedelta(days=i), hora="08:00:00", duracion=15, paciente_id=pa.id, agenda_id=ag.id,
+                  estado="PENDIENTE")
+        db.add(t)
+        db.commit()
+        db.add(TurnoPractica(turno_id=t.id, practica_id=pr.id))
+        ses.append(t.id)
+    db.commit()
+    pr_id = pr.id
+    db.close()
+    p = client.get("/turnos/autorizaciones/pendientes").json()
+    rt = [x for x in p["turnos"] if x.get("tratamiento")]
+    assert len(rt) == 1 and rt[0]["tratamiento"]["sesiones"] == 12 and rt[0]["tratamiento"]["turno_ids"] == ses
+    r = client.put("/turnos/autorizaciones/tratamiento", json={"turno_ids": ses, "autorizacion": {
+        "practica_id": 0, "estado": "autorizada", "codigo": "35.03.16", "nro_autorizacion": "RT-1", "valor_pactado": 2500000}})
+    assert r.status_code == 200 and r.json()["sesiones"] == 12
+    v = client.get(f"/turnos/{ses[-1]}/autorizaciones").json()
+    assert v[0]["practica_id"] == pr_id and v[0]["nro_autorizacion"] == "RT-1" and v[0]["valor_pactado"] == 2500000
+    assert not [x for x in client.get("/turnos/autorizaciones/pendientes").json()["turnos"] if x.get("tratamiento")]
+
+
+def test_capitada_sin_codigo(client):
+    t = client.ids["turno"]
+    r = client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["tac"], "estado": "autorizada",
+                                                          "nro_autorizacion": "OME-123"}])
+    assert r.status_code == 200
+    r = client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["tac"], "estado": "autorizada"}])
+    assert r.status_code == 422

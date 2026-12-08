@@ -70,18 +70,22 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
     """Códigos del nomenclador de la obra social para la práctica (el habitual primero)."""
     os_id = _os_id(db, obra_social_id, obra_social)
     base, token = os.getenv("FACTURACION_URL"), os.getenv("FACTURACION_TOKEN")
+    vacio = {"disponible": False, "codigos": [], "contraste": [], "radioterapia": False,
+             "valor_por_practica": False, "capitada": False}
     if not os_id or not base or not token:
-        return {"disponible": False, "codigos": [], "contraste": []}
+        return vacio
     try:
         r = httpx.get(f"{base.rstrip('/')}/api/externo/codigos",
                       params={"os_id": os_id, "practica_id": practica_id},
                       headers={"X-Integracion-Token": token}, timeout=6)
         r.raise_for_status()
         data = r.json()
-        return {"disponible": True, "codigos": data.get("codigos", []), "contraste": data.get("contraste", [])}
+        return {"disponible": True, "codigos": data.get("codigos", []), "contraste": data.get("contraste", []),
+                "radioterapia": bool(data.get("radioterapia")), "valor_por_practica": bool(data.get("valor_por_practica")),
+                "capitada": bool(data.get("capitada"))}
     except Exception as e:  # facturación caída o lenta: se carga a mano
         print(f"[AUTORIZACIONES] facturación no respondió: {e}")
-        return {"disponible": False, "codigos": [], "contraste": []}
+        return vacio
 
 
 # ---------------- Carga por turno ----------------
@@ -96,6 +100,7 @@ class AutorizacionIn(BaseModel):
     contraste_codigo: Optional[str] = Field(default=None, max_length=40)
     contraste_ref: Optional[int] = None
     motivo: Optional[str] = Field(default=None, max_length=120)
+    valor_pactado: Optional[float] = Field(default=None, ge=0, le=9999999999)
 
 
 def _validar(a: AutorizacionIn) -> AutorizacionIn:
@@ -103,12 +108,14 @@ def _validar(a: AutorizacionIn) -> AutorizacionIn:
     a.nro_autorizacion = (a.nro_autorizacion or "").strip() or None
     a.motivo = (a.motivo or "").strip() or None
     if a.estado == "autorizada":
-        if not a.codigo or not a.nro_autorizacion:
-            raise HTTPException(422, "Si está autorizada, cargá el código y el número de autorización.")
+        # El código lo exige la pantalla salvo en obras sociales capitadas (no llevan código ni valor).
+        if not a.nro_autorizacion:
+            raise HTTPException(422, "Si está autorizada, cargá el número de autorización.")
         a.motivo = None
     else:
         if not a.motivo:
             raise HTTPException(422, "Si queda pendiente, indicá el motivo.")
+        a.valor_pactado = None
     return a
 
 
@@ -117,6 +124,7 @@ def _salida(f: TurnoAutorizacion) -> dict:
             "codigo_descripcion": f.codigo_descripcion, "codigo_ref": f.codigo_ref,
             "nro_autorizacion": f.nro_autorizacion, "contraste_codigo": f.contraste_codigo,
             "contraste_ref": f.contraste_ref, "motivo": f.motivo,
+            "valor_pactado": float(f.valor_pactado) if f.valor_pactado is not None else None,
             "fecha_carga": f.fecha_carga.isoformat() if f.fecha_carga else None}
 
 
@@ -134,6 +142,19 @@ def ver(turno_id: int, db: Session = Depends(get_db), current_user: dict = Depen
     return [_salida(f) for f in filas]
 
 
+def _guardar_turno(db: Session, turno_id: int, datos: List[AutorizacionIn], uid) -> None:
+    for a in datos:
+        f = (db.query(TurnoAutorizacion)
+             .filter(TurnoAutorizacion.turno_id == turno_id, TurnoAutorizacion.practica_id == a.practica_id).first())
+        campos = a.model_dump()
+        if f:
+            for k, v in campos.items():
+                setattr(f, k, v)
+            f.modificado_por_id, f.fecha_modificacion = uid, datetime.now()
+        else:
+            db.add(TurnoAutorizacion(turno_id=turno_id, cargado_por_id=uid, **campos))
+
+
 @router.put("/{turno_id}/autorizaciones")
 def guardar(turno_id: int, datos: List[AutorizacionIn], db: Session = Depends(get_db),
             current_user: dict = Depends(get_current_user)):
@@ -143,24 +164,46 @@ def guardar(turno_id: int, datos: List[AutorizacionIn], db: Session = Depends(ge
         raise HTTPException(404, "Turno no encontrado")
     _verificar_agenda(db, current_user, turno)
     datos = [_validar(a) for a in datos]
-    uid = current_user.get("id")
     try:
-        for a in datos:
-            f = (db.query(TurnoAutorizacion)
-                 .filter(TurnoAutorizacion.turno_id == turno_id, TurnoAutorizacion.practica_id == a.practica_id).first())
-            campos = a.model_dump()
-            if f:
-                for k, v in campos.items():
-                    setattr(f, k, v)
-                f.modificado_por_id, f.fecha_modificacion = uid, datetime.now()
-            else:
-                db.add(TurnoAutorizacion(turno_id=turno_id, cargado_por_id=uid, **campos))
+        _guardar_turno(db, turno_id, datos, current_user.get("id"))
         db.commit()
     except SQLAlchemyError as e:
         db.rollback()
         print(f"[AUTORIZACIONES] error al guardar: {e}")
         raise HTTPException(503, NO_DISPONIBLE)
     return {"ok": True}
+
+
+class TratamientoIn(BaseModel):
+    turno_ids: List[int] = Field(min_length=1, max_length=120)
+    autorizacion: AutorizacionIn   # practica_id se ignora: vale para las prácticas de cada sesión
+
+
+@router.put("/autorizaciones/tratamiento")
+def guardar_tratamiento(datos: TratamientoIn, db: Session = Depends(get_db),
+                        current_user: dict = Depends(get_current_user)):
+    """Radioterapia: una sola autorización para todo el tratamiento, guardada en cada sesión."""
+    _puede_editar(current_user)
+    a = _validar(datos.autorizacion)
+    uid = current_user.get("id")
+    try:
+        turnos = db.query(Turno).filter(Turno.id.in_(datos.turno_ids)).all()
+        if len(turnos) != len(set(datos.turno_ids)):
+            raise HTTPException(404, "Alguna sesión del tratamiento no existe")
+        pacientes = {t.paciente_id for t in turnos}
+        if len(pacientes) != 1:
+            raise HTTPException(422, "Las sesiones son de pacientes distintos")
+        for t in turnos:
+            _verificar_agenda(db, current_user, t)
+            practicas = [p for p in (list(t.practicas or []) or ([t.practica] if t.practica else []))
+                         if not no_facturable(p.nombre)]
+            _guardar_turno(db, t.id, [a.model_copy(update={"practica_id": p.id}) for p in practicas], uid)
+        db.commit()
+    except SQLAlchemyError as e:
+        db.rollback()
+        print(f"[AUTORIZACIONES] error al guardar el tratamiento: {e}")
+        raise HTTPException(503, NO_DISPONIBLE)
+    return {"ok": True, "sesiones": len(turnos)}
 
 
 # ---------------- Turnos sin autorizar ----------------
@@ -207,5 +250,38 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, db: S
                         "paciente": f"{pac.apellido}, {pac.nombre}" if pac else "", "dni": pac.dni if pac else "",
                         "obra_social_id": pac.obra_social_id if pac else None,
                         "obra_social": pac.obra_social.nombre if pac and getattr(pac, "obra_social", None) else "",
-                        "practicas": items})
+                        "practicas": items, "_rt": _es_rt(t), "_pac": t.paciente_id, "_ag": t.agenda_id})
+    out = _agrupar_tratamientos(db, out, desde)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "motivos": MOTIVOS, "turnos": out}
+
+
+def _es_rt(t: Turno) -> bool:
+    return "RADIOTERAP" in str(getattr(t.agenda, "tipo", "") or "").upper()
+
+
+def _agrupar_tratamientos(db: Session, filas: list, desde: date) -> list:
+    """Radioterapia lleva una sola autorización por tratamiento: las sesiones del mismo paciente y agenda van en
+    un renglón, con todas sus sesiones desde 'desde' que todavía no están autorizadas (también las posteriores)."""
+    out, vistos = [], {}
+    for f in filas:
+        rt, pac, ag = f.pop("_rt"), f.pop("_pac"), f.pop("_ag")
+        if not rt:
+            out.append(f)
+            continue
+        k = (pac, ag)
+        if k in vistos:
+            continue
+        sesiones = (db.query(Turno).filter(Turno.paciente_id == pac, Turno.agenda_id == ag,
+                                           Turno.fecha >= datetime.combine(desde, datetime.min.time()))
+                    .order_by(Turno.fecha).all())
+        sesiones = [t for t in sesiones if str(t.estado or "").upper() not in ESTADOS_IGNORADOS]
+        ids = [t.id for t in sesiones]
+        autorizadas = {a.turno_id for a in db.query(TurnoAutorizacion)
+                       .filter(TurnoAutorizacion.turno_id.in_(ids or [-1]), TurnoAutorizacion.estado == "autorizada")}
+        faltan = [t for t in sesiones if t.id not in autorizadas]
+        f["tratamiento"] = {"turno_ids": [t.id for t in faltan], "sesiones": len(faltan),
+                            "desde": faltan[0].fecha.date().isoformat() if faltan else f["fecha"],
+                            "hasta": faltan[-1].fecha.date().isoformat() if faltan else f["fecha"]}
+        vistos[k] = f
+        out.append(f)
+    return out

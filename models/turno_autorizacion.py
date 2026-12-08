@@ -6,7 +6,7 @@ Igual que turno_estudio_links: tabla separada, sin columnas ni relaciones nuevas
 facturación (solo lectura) para traer el código y el n° de autorización.
 """
 from datetime import datetime
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from database import Base
 
 
@@ -25,6 +25,7 @@ class TurnoAutorizacion(Base):
     contraste_codigo = Column(String(40), nullable=True)   # tomografía con contraste autorizado
     contraste_ref = Column(Integer, nullable=True)
     motivo = Column(String(120), nullable=True)            # si está pendiente
+    valor_pactado = Column(Numeric(14, 2), nullable=True)  # obras sociales con valor negociado por práctica
     cargado_por_id = Column(Integer, nullable=True)
     fecha_carga = Column(DateTime, nullable=False, default=datetime.now)
     modificado_por_id = Column(Integer, nullable=True)
