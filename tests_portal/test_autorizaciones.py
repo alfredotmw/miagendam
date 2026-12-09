@@ -162,3 +162,36 @@ def test_pendientes_filtra_por_agenda(client):
     solo = [t["agenda"] for t in client.get(f"/turnos/autorizaciones/pendientes?agenda_id={a1}").json()["turnos"]]
     assert solo == ["ECO 1 PRUEBA"]
     assert client.get("/turnos/autorizaciones/pendientes?agenda_id=999999").json()["turnos"] == []
+
+
+def test_varios_codigos_para_la_misma_practica(client):
+    """Quimioterapia en IOSCOR: la secretaria autoriza dos o más códigos para la misma práctica."""
+    t = client.ids["turno"]
+    r = client.put(f"/turnos/{t}/autorizaciones", json=[{
+        "practica_id": client.ids["tac"], "estado": "autorizada", "codigo": "41.01.01", "codigo_ref": 11,
+        "nro_autorizacion": "Q-1", "codigos_extra": [
+            {"codigo": " 41.01.02 ", "ref": 12, "descripcion": "ADMINISTRACION"},
+            {"codigo": "41.01.03"}, {"codigo": "41.01.02"}, {"codigo": ""}, {"codigo": "41.01.01"}]}])
+    assert r.status_code == 200, r.text
+    v = {a["practica_id"]: a for a in client.get(f"/turnos/{t}/autorizaciones").json()}[client.ids["tac"]]
+    # Sin vacíos, sin repetidos y sin repetir el código principal.
+    assert [(c["codigo"], c["ref"]) for c in v["codigos_extra"]] == [("41.01.02", 12), ("41.01.03", None)]
+    # Al quitar los extras, quedan vacíos; si pasa a capitada, no lleva extras.
+    client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["tac"], "estado": "autorizada",
+                                                      "codigo": "41.01.01", "nro_autorizacion": "Q-1"}])
+    v = {a["practica_id"]: a for a in client.get(f"/turnos/{t}/autorizaciones").json()}[client.ids["tac"]]
+    assert v["codigos_extra"] == []
+    client.put(f"/turnos/{t}/autorizaciones", json=[{"practica_id": client.ids["tac"], "estado": "autorizada",
+                                                      "capitado": True, "codigos_extra": [{"codigo": "41.01.02"}]}])
+    v = {a["practica_id"]: a for a in client.get(f"/turnos/{t}/autorizaciones").json()}[client.ids["tac"]]
+    assert v["codigos_extra"] == []
+
+
+def test_migracion_agrega_la_columna(client):
+    from sqlalchemy import inspect, text
+    from migration_utils import check_and_migrate_db
+    with engine.connect() as c:
+        c.execute(text("ALTER TABLE turno_autorizaciones DROP COLUMN codigos_extra"))
+        c.commit()
+    check_and_migrate_db(engine)
+    assert "codigos_extra" in {col["name"] for col in inspect(engine).get_columns("turno_autorizaciones")}

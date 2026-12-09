@@ -389,3 +389,24 @@ def check_and_migrate_db(engine: Engine):
             logger.info("✅ Tabla 'informes_clinicos' creada exitosamente.")
         except Exception as e:
             logger.error(f"❌ Error al crear la tabla 'informes_clinicos': {e}")
+
+
+    # 9. Autorizaciones de obra social: columnas agregadas después de crear la tabla (solo agrega, nunca borra).
+    try:
+        inspector = inspect(engine)
+        if inspector.has_table("turno_autorizaciones"):
+            cols = {c["name"] for c in inspector.get_columns("turno_autorizaciones")}
+            falso = "FALSE" if engine.dialect.name == "postgresql" else "0"
+            nuevas = {
+                "valor_pactado": "NUMERIC(14,2)",
+                "capitado": f"BOOLEAN NOT NULL DEFAULT {falso}",
+                "codigos_extra": "TEXT",
+            }
+            for col, tipo in nuevas.items():
+                if col not in cols:
+                    with engine.connect() as conn:
+                        conn.execute(text(f"ALTER TABLE turno_autorizaciones ADD COLUMN {col} {tipo}"))
+                        conn.commit()
+                    logger.info(f"✅ Columna '{col}' agregada a 'turno_autorizaciones'.")
+    except Exception as e:
+        logger.warning(f"⚠️ No se pudieron verificar las columnas de 'turno_autorizaciones': {e}")
