@@ -45,7 +45,7 @@ def client():
     db.commit()
     db.add(TurnoPractica(turno_id=t2.id, practica_id=ctrl.id))   # no se factura: no pide autorización
     db.commit()
-    ids = {"turno": t.id, "tac": tac.id, "abd": abd.id, "os": os_.id}
+    ids = {"turno": t.id, "tac": tac.id, "abd": abd.id, "os": os_.id, "agenda": ag.id}
     db.close()
     main.app.dependency_overrides[get_current_user] = lambda: USER
     with TestClient(main.app) as c:
@@ -139,3 +139,26 @@ def test_capitada_marcada_por_turno(client):
     assert r.status_code == 200
     v = {a["practica_id"]: a for a in client.get(f"/turnos/{t}/autorizaciones").json()}[client.ids["abd"]]
     assert v["capitado"] is True and v["valor_pactado"] is None
+
+
+def test_pendientes_filtra_por_agenda(client):
+    db = SessionLocal()
+    ags = [Agenda(nombre=n, tipo="ECOGRAFIA", slot_minutos=15, activo=True) for n in ("ECO 1 PRUEBA", "ECO 2 PRUEBA")]
+    pr = Practica(nombre="ECOGRAFIA ABDOMINAL", categoria="ECOGRAFIA")
+    pa = Paciente(nombre="ECO", apellido="FICTICIO", dni="99000055", obra_social_id=client.ids["os"])
+    db.add_all(ags + [pr, pa])
+    db.commit()
+    manana = datetime.combine(date.today() + timedelta(days=1), datetime.min.time()).replace(hour=10)
+    for a in ags:
+        t = Turno(fecha=manana, hora="10:00:00", duracion=15, paciente_id=pa.id, agenda_id=a.id, estado="PENDIENTE")
+        db.add(t)
+        db.commit()
+        db.add(TurnoPractica(turno_id=t.id, practica_id=pr.id))
+    db.commit()
+    a1 = ags[0].id
+    db.close()
+    todos = [t["agenda"] for t in client.get("/turnos/autorizaciones/pendientes").json()["turnos"]]
+    assert {"ECO 1 PRUEBA", "ECO 2 PRUEBA"} <= set(todos)
+    solo = [t["agenda"] for t in client.get(f"/turnos/autorizaciones/pendientes?agenda_id={a1}").json()["turnos"]]
+    assert solo == ["ECO 1 PRUEBA"]
+    assert client.get("/turnos/autorizaciones/pendientes?agenda_id=999999").json()["turnos"] == []

@@ -214,15 +214,17 @@ def guardar_tratamiento(datos: TratamientoIn, db: Session = Depends(get_db),
 # ---------------- Turnos sin autorizar ----------------
 
 @router.get("/autorizaciones/pendientes")
-def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, db: Session = Depends(get_db),
-               current_user: dict = Depends(get_current_user)):
-    """Turnos del período con alguna práctica pendiente o sin autorización cargada."""
+def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agenda_id: Optional[int] = None,
+               db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    """Turnos del período con alguna práctica pendiente o sin autorización cargada (opcional: de una agenda)."""
     desde = desde or date.today()
     hasta = hasta or desde + timedelta(days=7)
     try:
-        turnos = (db.query(Turno).filter(Turno.fecha >= datetime.combine(desde, datetime.min.time()),
-                                         Turno.fecha < datetime.combine(hasta + timedelta(days=1), datetime.min.time()))
-                  .order_by(Turno.fecha, Turno.hora).all())
+        q = db.query(Turno).filter(Turno.fecha >= datetime.combine(desde, datetime.min.time()),
+                                   Turno.fecha < datetime.combine(hasta + timedelta(days=1), datetime.min.time()))
+        if agenda_id:
+            q = q.filter(Turno.agenda_id == agenda_id)
+        turnos = q.order_by(Turno.fecha, Turno.hora).all()
         ids = [t.id for t in turnos]
         auts = {}
         if ids:
