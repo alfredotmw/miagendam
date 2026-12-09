@@ -10,6 +10,7 @@
     <style>
         .au-filters { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1rem; }
         .au-filters .form-group { margin-bottom: 0; }
+        .au-filters .au-f-agenda { min-width: 240px; }
         .au-filters .btn-primary { width: auto; margin: 0; padding: 0.5rem 1.25rem; }
         .au-tabla { width: 100%; font-size: 0.85rem; }
         .au-tabla td { vertical-align: top; padding: 0.55rem 0.6rem !important; }
@@ -36,6 +37,7 @@
             .main-content { margin-left: 0 !important; padding: 0.8rem !important; width: auto !important; }
             .form-container { padding: 0.9rem !important; }
             .au-filters .form-group { flex: 1 1 40%; }
+            .au-filters .au-f-agenda { flex: 1 1 100%; }
             .au-tabla thead { display: none; }
             .au-tabla, .au-tabla tbody, .au-tabla tr, .au-tabla td { display: block; width: 100%; }
             .au-tabla tr { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 0.7rem; padding: 0.3rem 0; }
@@ -75,6 +77,7 @@
                 <div class="au-filters">
                     <div class="form-group"><label for="f-desde">Desde</label><input type="date" id="f-desde" class="form-input"></div>
                     <div class="form-group"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta" class="form-input"></div>
+                    <div class="form-group au-f-agenda"><label for="f-agenda">Agenda</label><select id="f-agenda" class="form-input"><option value="">Todas las agendas</option></select></div>
                     <button class="btn-primary" id="btn-buscar">Buscar</button>
                 </div>
                 <div id="resultado"></div>
@@ -109,6 +112,9 @@
 
         async function buscar() {
             const q = new URLSearchParams({ desde: document.getElementById('f-desde').value, hasta: document.getElementById('f-hasta').value });
+            const ag = document.getElementById('f-agenda').value;
+            if (ag) q.set('agenda_id', ag);
+            try { localStorage.setItem('aut_agenda', ag); } catch (e) {}
             const r = await fetch('/turnos/autorizaciones/pendientes?' + q, { headers: H });
             if (!r.ok) { document.getElementById('resultado').innerHTML = '<p style="color:#c53030">' + esc((await r.json().catch(() => ({}))).detail || 'No se pudo cargar la lista.') + '</p>'; return; }
             datos = await r.json();
@@ -117,8 +123,9 @@
 
         function pintar() {
             const el = document.getElementById('resultado');
-            if (!datos.turnos.length) { el.innerHTML = '<p class="au-vacio">✅ No hay turnos sin autorizar en el período.</p>'; return; }
-            el.innerHTML = `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar.</p><table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
+            const agSel = document.getElementById('f-agenda'), agNom = agSel.value ? agSel.selectedOptions[0].textContent : '';
+            if (!datos.turnos.length) { el.innerHTML = '<p class="au-vacio">✅ No hay turnos sin autorizar en el período' + (agNom ? ' en ' + esc(agNom) : '') + '.</p>'; return; }
+            el.innerHTML = `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar${agNom ? ' en ' + esc(agNom) : ''}.</p><table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
                 datos.turnos.map(t => `<tr><td>${t.tratamiento ? `<b>Tratamiento</b><div class="au-sub">${t.tratamiento.sesiones} sesión(es) sin autorizar<br>del ${fechaAR(t.tratamiento.desde)} al ${fechaAR(t.tratamiento.hasta)}</div>` : `<b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}`}<div class="au-sub">${esc(t.agenda)}</div></td>
                     <td><b>${esc(t.paciente)}</b><div class="au-sub">DNI ${esc(t.dni)} · ${esc(t.obra_social || 'Sin obra social')}</div></td>
                     <td>${t.practicas.map(p => fila(t, p)).join('')}</td></tr>`).join('') + '</tbody></table>';
@@ -245,7 +252,20 @@
         document.getElementById('f-desde').value = isoLocal(hoy);
         document.getElementById('f-hasta').value = isoLocal(new Date(hoy.getTime() + 7 * 86400000));
         document.getElementById('btn-buscar').onclick = buscar;
-        buscar();
+        document.getElementById('f-agenda').onchange = buscar;
+        // Agendas que puede ver el usuario; se recuerda la última elegida en este navegador.
+        (async () => {
+            const sel = document.getElementById('f-agenda');
+            try {
+                const r = await fetch('/agendas/', { headers: H });
+                const ags = r.ok ? await r.json() : [];
+                ags.filter(a => a.activo !== false).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
+                    .forEach(a => sel.insertAdjacentHTML('beforeend', `<option value="${a.id}">${esc(a.nombre)}</option>`));
+                let g = ''; try { g = localStorage.getItem('aut_agenda') || ''; } catch (e) {}
+                if (g && [...sel.options].some(o => o.value === g)) sel.value = g;
+            } catch (e) {}
+            buscar();
+        })();
     </script>
 </body>
 
