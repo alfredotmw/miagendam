@@ -998,6 +998,7 @@
                     const busca = lista.length > 6 ? `<input type="search" data-p="${p.id}" data-f="buscod" value="${autEsc(st._busca || "")}" placeholder="Buscar código o práctica (ej: 34.02, tórax)" autocomplete="off" style="margin-bottom:0.25rem"><span class="cod-info" style="font-size:0.72rem;color:#718096"></span>` : "";
                     campos = `<div class="aut-campos">
                         <label>${presu ? "Código (opcional)" : "Código autorizado"}${cod && (cod.capitada || st.capitado) ? " (opcional: capitada)" : ""}${busca}${sel}${manual ? `<input type="text" data-p="${p.id}" data-f="codigo" value="${autEsc(st.codigo_ref ? "" : st.codigo || "")}" placeholder="Ej: 34.02.01" maxlength="40">` : ""}</label>
+                        ${cod && (cod.capitada || st.capitado) ? "" : autExtrasHtml(p.id, st, lista)}
                         <label>${presu ? "N° de expediente" : "N° de autorización"}<input type="text" data-p="${p.id}" data-f="nro" value="${autEsc(st.nro_autorizacion || "")}" maxlength="60"></label>
                         ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-p="${p.id}" data-f="capitado" ${st.capitado ? "checked" : ""}> Capitada (no se factura)</span></label>` : ""}
                         ${cod && (cod.valor_por_practica || presu) && !st.capitado ? `<label>${presu ? "Monto aprobado ($)" : "Valor autorizado ($)"}<input type="text" inputmode="decimal" data-p="${p.id}" data-f="valor" value="${autEsc(st.valor_txt || "")}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ""}
@@ -1015,6 +1016,32 @@
             }).join("");
             lista.querySelectorAll('input[data-f="buscod"]').forEach(inp => codFiltrar(inp, lista.querySelector(`select[data-p="${inp.dataset.p}"][data-f="codsel"]`)));
         }
+        // Otros códigos de la misma práctica (p. ej. quimioterapia en IOSCOR lleva dos o más).
+        function autExtrasHtml(pid, st, lista) {
+            const filas = (st.extras || []).map((x, i) => {
+                const sel = lista.length
+                    ? `<select data-p="${pid}" data-f="extsel" data-i="${i}"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(x.ref) === String(c.id) ? "selected" : ""}>${autEsc(c.codigo)} · ${autEsc(c.descripcion)}</option>`).join("")}<option value="otro" ${x._otro || (x.codigo && !x.ref) ? "selected" : ""}>Otro (escribir)</option></select>`
+                    : "";
+                const manual = !lista.length || x._otro || (x.codigo && !x.ref);
+                return `<div style="display:flex;gap:0.4rem;align-items:center;margin-top:0.3rem"><span style="font-size:0.8rem;color:#4a5568;white-space:nowrap">Código ${i + 2}</span>${sel}${manual ? `<input type="text" data-p="${pid}" data-f="extcod" data-i="${i}" value="${autEsc(x.ref ? "" : x.codigo || "")}" placeholder="Ej: 41.01.02" maxlength="40">` : ""}<button type="button" data-p="${pid}" data-f="extdel" data-i="${i}" title="Quitar este código" style="border:1px solid #cbd5e0;background:#fff;border-radius:4px;cursor:pointer;padding:0.15rem 0.45rem">✕</button></div>`;
+            }).join("");
+            return `<div class="aut-extras" style="flex-basis:100%">${filas}<button type="button" data-p="${pid}" data-f="extadd" style="margin-top:0.3rem;border:1px dashed #a0aec0;background:#fff;border-radius:4px;cursor:pointer;padding:0.2rem 0.6rem;font-size:0.82rem">+ Agregar otro código</button></div>`;
+        }
+        function autExtrasPayload(st) {
+            return (st.extras || []).filter(x => x.codigo).map(x => ({ codigo: x.codigo, ref: x.ref || null, descripcion: x.descripcion || null }));
+        }
+        document.addEventListener('click', ev => {
+            const b = ev.target.closest && ev.target.closest('#aut_lista button[data-f="extadd"], #aut_lista button[data-f="extdel"]');
+            if (!b) return;
+            ev.preventDefault();
+            const st = autState[b.dataset.p];
+            if (!st) return;
+            st.extras = st.extras || [];
+            if (b.dataset.f === "extadd") { if (st.extras.length < 10) st.extras.push({ codigo: "", ref: null, descripcion: null }); }
+            else st.extras.splice(+b.dataset.i, 1);
+            renderAutorizaciones();
+        });
+
         // Buscador de códigos: filtra la lista por código o descripción (sin acentos, sin puntos).
         function codNorm(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[.\s-]+/g, " ").trim(); }
         function codFiltrar(inp, sel) {
@@ -1067,6 +1094,11 @@
             else if (f === "contsel") { const c = (cod.contraste || []).find(x => String(x.id) === el.value); st.contraste_ref = c ? c.id : null; st.contraste_codigo = c ? c.codigo : "CONTRASTE"; }
             else if (f === "motivo") st.motivo = el.value;
             else if (f === "capitado") st.capitado = el.checked;
+            else if (f === "extsel") {
+                const x = (st.extras || [])[+el.dataset.i]; if (!x) return;
+                if (el.value === "otro") Object.assign(x, { _otro: true, ref: null, codigo: "", descripcion: null });
+                else { const c = (cod.codigos || []).find(y => String(y.id) === el.value); Object.assign(x, { _otro: false, ref: c ? c.id : null, codigo: c ? c.codigo : "", descripcion: c ? c.descripcion : null }); }
+            }
             else return;
             renderAutorizaciones();
         });
@@ -1075,6 +1107,7 @@
             if (!pid || !autState[pid]) return;
             if (el.dataset.f === "codigo") { autState[pid].codigo = el.value.trim(); autState[pid].codigo_ref = null; autState[pid].codigo_descripcion = null; }
             if (el.dataset.f === "nro") autState[pid].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === "extcod") { const x = (autState[pid].extras || [])[+el.dataset.i]; if (x) Object.assign(x, { codigo: el.value.trim(), ref: null, descripcion: null }); }
             if (el.dataset.f === "buscod") {
                 autState[pid]._busca = el.value;
                 const sel = document.querySelector(`#aut_lista select[data-p="${pid}"][data-f="codsel"]`);
@@ -1129,7 +1162,8 @@
                     ? { practica_id: id, estado: "autorizada", codigo: st.codigo, codigo_ref: st.codigo_ref || null, codigo_descripcion: st.codigo_descripcion || null,
                         nro_autorizacion: st.nro_autorizacion, contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
                         valor_pactado: (autInfo(id).valor_por_practica || autInfo(id).presupuesto) && !st.capitado && st.valor_pactado >= 0 ? st.valor_pactado : null,
-                        capitado: !!(autInfo(id).marca_capitada && st.capitado) }
+                        capitado: !!(autInfo(id).marca_capitada && st.capitado),
+                        codigos_extra: autInfo(id).capitada || (autInfo(id).marca_capitada && st.capitado) ? [] : autExtrasPayload(st) }
                     : { practica_id: id, estado: "pendiente", motivo: st.motivo };
             });
         }

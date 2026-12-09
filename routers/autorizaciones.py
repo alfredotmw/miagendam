@@ -9,6 +9,7 @@ La lista de códigos la pide al sistema de facturación (servidor a servidor, co
 compartida). Si facturación no responde, se puede escribir el código a mano: nunca frena
 la carga del turno.
 """
+import json
 import os
 from datetime import date, datetime, timedelta
 from typing import List, Optional
@@ -91,6 +92,15 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
 
 # ---------------- Carga por turno ----------------
 
+MAX_CODIGOS_EXTRA = 10
+
+
+class CodigoExtraIn(BaseModel):
+    codigo: str = Field(max_length=40)
+    descripcion: Optional[str] = Field(default=None, max_length=200)
+    ref: Optional[int] = None
+
+
 class AutorizacionIn(BaseModel):
     practica_id: int
     estado: str = Field(pattern="^(autorizada|pendiente)$")
@@ -103,6 +113,21 @@ class AutorizacionIn(BaseModel):
     motivo: Optional[str] = Field(default=None, max_length=120)
     valor_pactado: Optional[float] = Field(default=None, ge=0, le=9999999999)
     capitado: bool = False
+    # Otros códigos de la misma práctica (p. ej. quimioterapia en IOSCOR: dos o más códigos).
+    codigos_extra: List[CodigoExtraIn] = Field(default_factory=list, max_length=MAX_CODIGOS_EXTRA)
+
+
+def _limpiar_extras(a: AutorizacionIn) -> list:
+    """Sin vacíos, sin repetidos y sin repetir el código principal."""
+    vistos = {(a.codigo or "").strip().upper()} - {""}
+    out = []
+    for c in a.codigos_extra or []:
+        cod = (c.codigo or "").strip()
+        if not cod or cod.upper() in vistos:
+            continue
+        vistos.add(cod.upper())
+        out.append(CodigoExtraIn(codigo=cod, descripcion=(c.descripcion or "").strip() or None, ref=c.ref))
+    return out
 
 
 def _validar(a: AutorizacionIn) -> AutorizacionIn:
@@ -114,14 +139,25 @@ def _validar(a: AutorizacionIn) -> AutorizacionIn:
         if not a.nro_autorizacion and not a.capitado:
             raise HTTPException(422, "Si está autorizada, cargá el número de autorización.")
         a.motivo = None
+        a.codigos_extra = _limpiar_extras(a)
         if a.capitado:
             a.valor_pactado = None
+            a.codigos_extra = []
     else:
         if not a.motivo:
             raise HTTPException(422, "Si queda pendiente, indicá el motivo.")
         a.valor_pactado = None
         a.capitado = False
+        a.codigos_extra = []
     return a
+
+
+def _extras_salida(texto) -> list:
+    try:
+        v = json.loads(texto) if texto else []
+        return v if isinstance(v, list) else []
+    except (TypeError, ValueError):
+        return []
 
 
 def _salida(f: TurnoAutorizacion) -> dict:
@@ -131,6 +167,7 @@ def _salida(f: TurnoAutorizacion) -> dict:
             "contraste_ref": f.contraste_ref, "motivo": f.motivo,
             "valor_pactado": float(f.valor_pactado) if f.valor_pactado is not None else None,
             "capitado": bool(f.capitado),
+            "codigos_extra": _extras_salida(getattr(f, "codigos_extra", None)),
             "fecha_carga": f.fecha_carga.isoformat() if f.fecha_carga else None}
 
 
@@ -153,6 +190,7 @@ def _guardar_turno(db: Session, turno_id: int, datos: List[AutorizacionIn], uid)
         f = (db.query(TurnoAutorizacion)
              .filter(TurnoAutorizacion.turno_id == turno_id, TurnoAutorizacion.practica_id == a.practica_id).first())
         campos = a.model_dump()
+        campos["codigos_extra"] = json.dumps(campos.get("codigos_extra") or [], ensure_ascii=False) if campos.get("codigos_extra") else None
         if f:
             for k, v in campos.items():
                 setattr(f, k, v)

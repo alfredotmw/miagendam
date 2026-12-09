@@ -6,7 +6,7 @@ Igual que turno_estudio_links: tabla separada, sin columnas ni relaciones nuevas
 facturación (solo lectura) para traer el código y el n° de autorización.
 """
 from datetime import datetime
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from database import Base
 
 
@@ -24,6 +24,9 @@ class TurnoAutorizacion(Base):
     nro_autorizacion = Column(String(60), nullable=True)
     contraste_codigo = Column(String(40), nullable=True)   # tomografía con contraste autorizado
     contraste_ref = Column(Integer, nullable=True)
+    # Otros códigos autorizados para la misma práctica (p. ej. quimioterapia en IOSCOR lleva dos o más).
+    # JSON: [{"codigo": "...", "descripcion": "...", "ref": id en facturación o null}]
+    codigos_extra = Column(Text, nullable=True)
     motivo = Column(String(120), nullable=True)            # si está pendiente
     valor_pactado = Column(Numeric(14, 2), nullable=True)  # obras sociales con valor negociado por práctica
     capitado = Column(Boolean, nullable=False, default=False)  # p. ej. PAMI: lo marca la secretaria por turno

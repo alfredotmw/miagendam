@@ -149,6 +149,7 @@
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}${presu ? ' <span class="au-sub">· sin convenio: por presupuesto</span>' : ''}
                 <div class="au-campos">
                     <label>${presu ? 'Código (opcional)' : 'Código autorizado'}${capitada ? ' (opcional: capitada)' : ''}${busca}${sel}</label>
+                    ${capitada ? '' : extrasHtml(k, ck, st, lista)}
                     <label>${presu ? 'N° de expediente' : 'N° de autorización'}<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
                     ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="capitado" ${st.capitado ? 'checked' : ''}> Capitada (no se factura)</span></label>` : ''}
                     ${pactado ? `<label>${presu ? 'Monto aprobado ($)' : 'Valor autorizado ($)'}<input type="text" inputmode="decimal" data-k="${k}" data-f="valor" value="${esc(st.valor_txt || '')}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ''}
@@ -157,6 +158,27 @@
                 </div></div>`;
         }
 
+        // Otros códigos de la misma práctica (p. ej. quimioterapia en IOSCOR lleva dos o más).
+        function extrasHtml(k, ck, st, lista) {
+            const filas = (st.extras || []).map((x, i) => {
+                const sel = lista.length
+                    ? `<select data-k="${k}" data-ck="${ck}" data-f="extsel" data-i="${i}"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(x.ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}</option>`).join('')}<option value="otro" ${x._otro || (x.codigo && !x.ref) ? 'selected' : ''}>Otro (escribir)</option></select>`
+                    : '';
+                const manual = !lista.length || x._otro || (x.codigo && !x.ref);
+                return `<div style="display:flex;gap:0.4rem;align-items:center;margin-top:0.3rem"><span class="au-sub" style="white-space:nowrap">Código ${i + 2}</span>${sel}${manual ? `<input type="text" data-k="${k}" data-f="extcod" data-i="${i}" value="${esc(x.ref ? '' : x.codigo || '')}" placeholder="Código" maxlength="40">` : ''}<button type="button" class="au-ext" data-k="${k}" data-f="extdel" data-i="${i}" title="Quitar este código" style="border:1px solid #cbd5e0;background:#fff;border-radius:4px;cursor:pointer;padding:0.15rem 0.45rem">✕</button></div>`;
+            }).join('');
+            return `<div class="au-extras" style="flex-basis:100%">${filas}<button type="button" class="au-ext" data-k="${k}" data-f="extadd" style="margin-top:0.3rem;border:1px dashed #a0aec0;background:#fff;border-radius:4px;cursor:pointer;padding:0.2rem 0.6rem;font-size:0.82rem">+ Agregar otro código</button></div>`;
+        }
+        document.addEventListener('click', ev => {
+            const b = ev.target.closest && ev.target.closest('.au-ext');
+            if (!b) return;
+            const st = estado[b.dataset.k];
+            if (!st) return;
+            st.extras = st.extras || [];
+            if (b.dataset.f === 'extadd') { if (st.extras.length < 10) st.extras.push({ codigo: '', ref: null, descripcion: null }); }
+            else st.extras.splice(+b.dataset.i, 1);
+            pintar();
+        });
 
         // Buscador de códigos: filtra la lista por código o descripción (sin acentos, sin puntos).
         function codNorm(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[.\s-]+/g, " ").trim(); }
@@ -197,6 +219,12 @@
             const st = estado[k], cod = codigos[el.dataset.ck] || {};
             if (el.dataset.f === 'codsel') { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._tocado = true; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ''; st.codigo_descripcion = c ? c.descripcion : null; }
             if (el.dataset.f === 'capitado') { st.capitado = el.checked; pintar(); return; }
+            if (el.dataset.f === 'extsel') {
+                const x = (st.extras || [])[+el.dataset.i]; if (!x) return;
+                if (el.value === 'otro') Object.assign(x, { _otro: true, ref: null, codigo: '', descripcion: null });
+                else { const c = (cod.codigos || []).find(y => String(y.id) === el.value); Object.assign(x, { _otro: false, ref: c ? c.id : null, codigo: c ? c.codigo : '', descripcion: c ? c.descripcion : null }); }
+                pintar(); return;
+            }
             if (el.dataset.f === 'contraste') { st.contraste = el.checked; const c = el.checked && cod.contraste && cod.contraste.length ? cod.contraste[0] : null; st.contraste_ref = c ? c.id : null; st.contraste_codigo = el.checked ? (c ? c.codigo : 'CONTRASTE') : null; }
         });
         document.addEventListener('input', ev => {
@@ -204,6 +232,7 @@
             if (!k) return;
             if (el.dataset.f === 'codigo') { estado[k].codigo = el.value.trim(); estado[k].codigo_ref = null; estado[k]._tocado = true; }
             if (el.dataset.f === 'nro') estado[k].nro_autorizacion = el.value.trim();
+            if (el.dataset.f === 'extcod') { const x = (estado[k].extras || [])[+el.dataset.i]; if (x) Object.assign(x, { codigo: el.value.trim(), ref: null, descripcion: null }); }
             if (el.dataset.f === 'buscod') {
                 estado[k]._busca = el.value;
                 const sel = document.querySelector(`select[data-k="${k}"][data-f="codsel"]`);
@@ -240,7 +269,8 @@
             const aut = { practica_id: +b.dataset.p, estado: 'autorizada', codigo: st.codigo || null, codigo_ref: st.codigo_ref || null,
                 codigo_descripcion: st.codigo_descripcion || null, nro_autorizacion: st.nro_autorizacion,
                 contraste_codigo: st.contraste ? st.contraste_codigo : null, contraste_ref: st.contraste ? st.contraste_ref || null : null,
-                valor_pactado: (inf.valor_por_practica || inf.presupuesto) && !cap ? st.valor_pactado : null, capitado: !!(inf.marca_capitada && st.capitado) };
+                valor_pactado: (inf.valor_por_practica || inf.presupuesto) && !cap ? st.valor_pactado : null, capitado: !!(inf.marca_capitada && st.capitado),
+                codigos_extra: cap ? [] : (st.extras || []).filter(x => x.codigo).map(x => ({ codigo: x.codigo, ref: x.ref || null, descripcion: x.descripcion || null })) };
             const t = datos.turnos.find(x => String(x.turno_id) === b.dataset.t);
             b.disabled = true;
             const r = t && t.tratamiento
