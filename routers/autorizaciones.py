@@ -33,8 +33,8 @@ router = APIRouter(prefix="/turnos", tags=["Autorizaciones"])
 
 ROLES_EDICION = ("ADMIN", "RECEPCION")
 NO_DISPONIBLE = "La carga de autorizaciones no está disponible en este momento."
-MOTIVOS = ("En auditoría de la obra social", "Falta la orden o la credencial", "Particular / no corresponde",
-           "Otro")
+MOTIVOS = ("En auditoría de la obra social", "Falta la orden o la credencial", "Presupuesto en trámite",
+           "Particular / no corresponde", "Otro")
 ESTADOS_IGNORADOS = ("CANCELADO", "ANULADO", "AUSENTE")
 
 
@@ -71,7 +71,7 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
     os_id = _os_id(db, obra_social_id, obra_social)
     base, token = os.getenv("FACTURACION_URL"), os.getenv("FACTURACION_TOKEN")
     vacio = {"disponible": False, "codigos": [], "contraste": [], "radioterapia": False,
-             "valor_por_practica": False, "capitada": False, "marca_capitada": False}
+             "valor_por_practica": False, "capitada": False, "marca_capitada": False, "presupuesto": False}
     if not os_id or not base or not token:
         return vacio
     try:
@@ -82,7 +82,8 @@ def codigos(practica_id: int, obra_social_id: Optional[int] = None, obra_social:
         data = r.json()
         return {"disponible": True, "codigos": data.get("codigos", []), "contraste": data.get("contraste", []),
                 "radioterapia": bool(data.get("radioterapia")), "valor_por_practica": bool(data.get("valor_por_practica")),
-                "capitada": bool(data.get("capitada")), "marca_capitada": bool(data.get("marca_capitada"))}
+                "capitada": bool(data.get("capitada")), "marca_capitada": bool(data.get("marca_capitada")),
+                "presupuesto": bool(data.get("presupuesto"))}
     except Exception as e:  # facturación caída o lenta: se carga a mano
         print(f"[AUTORIZACIONES] facturación no respondió: {e}")
         return vacio
