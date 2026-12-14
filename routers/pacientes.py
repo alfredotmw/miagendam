@@ -30,10 +30,19 @@ def _validar_fecha_nacimiento(fecha):
         raise HTTPException(status_code=400, detail="Revisá la fecha de nacimiento (más de 120 años)")
 
 
+def _normalizar_afiliado(valor):
+    """N° de afiliado sin espacios de más y en mayúsculas; vacío -> None.
+    El formato (barras, guiones) se respeta: cada obra social usa el suyo."""
+    if valor is None:
+        return None
+    valor = " ".join(str(valor).split()).upper()
+    return valor or None
+
+
 # Datos que, si llegan vacíos en una actualización, NO deben borrar lo ya cargado.
 # (Nuevo turno manda null cuando el formulario no se completó con los datos del
 # paciente existente: antes eso borraba fecha de nacimiento, sexo, teléfono, etc.)
-CAMPOS_QUE_NO_SE_BORRAN = {"nombre", "apellido", "dni", "fecha_nacimiento", "sexo", "telefono", "celular", "email", "direccion", "patologia"}
+CAMPOS_QUE_NO_SE_BORRAN = {"nombre", "apellido", "dni", "fecha_nacimiento", "sexo", "telefono", "celular", "email", "direccion", "patologia", "nro_afiliado"}
 
 
 @router.post("/", response_model=PacienteOut)
@@ -90,6 +99,7 @@ def crear_paciente(paciente: PacienteCreate, db: Session = Depends(get_db), curr
     if paciente_data.get('sexo'): paciente_data['sexo'] = paciente_data['sexo'].upper()
     if paciente_data.get('direccion'): paciente_data['direccion'] = paciente_data['direccion'].upper()
     if paciente_data.get('patologia'): paciente_data['patologia'] = paciente_data['patologia'].strip().upper()
+    paciente_data['nro_afiliado'] = _normalizar_afiliado(paciente_data.get('nro_afiliado'))
 
     nuevo = Paciente(**paciente_data)
     nuevo.creado_por_id = current_user.get("id") # 🛡️ Auditoría
@@ -240,6 +250,15 @@ def actualizar_paciente(paciente_id: int, datos: PacienteUpdate, db: Session = D
     
     if datos.medico_derivante_id:
         update_data['medico_derivante_id'] = datos.medico_derivante_id
+
+    # Si cambia la obra social y no viene un n° de afiliado nuevo, el anterior era de
+    # la otra obra social: se borra para que no se facture con un número equivocado.
+    nuevo_os = update_data.get('obra_social_id')
+    afiliado_nuevo = _normalizar_afiliado(update_data.get('nro_afiliado'))
+    if nuevo_os and paciente.obra_social_id and nuevo_os != paciente.obra_social_id and not afiliado_nuevo:
+        paciente.nro_afiliado = None
+    if 'nro_afiliado' in update_data:
+        update_data['nro_afiliado'] = afiliado_nuevo
 
     # Un dato vacío no borra lo que ya estaba cargado (ver CAMPOS_QUE_NO_SE_BORRAN).
     for campo in CAMPOS_QUE_NO_SE_BORRAN:

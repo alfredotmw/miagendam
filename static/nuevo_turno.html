@@ -261,6 +261,12 @@
                                 placeholder="Buscar o escribir nueva..." style="text-transform: uppercase;">
                             <datalist id="obras_list"></datalist>
                         </div>
+
+                        <div class="form-group">
+                            <label>N° de afiliado</label>
+                            <input type="text" id="nro_afiliado" maxlength="40"
+                                placeholder="Como figura en la credencial" style="text-transform: uppercase;">
+                        </div>
                     </div>
                 </div>
 
@@ -554,10 +560,14 @@
                     if (p.obra_social) {
                         document.getElementById('obra_social_input').value = p.obra_social.nombre;
                     }
+                    window.osCargada = p.obra_social ? p.obra_social.nombre : '';
+                    afiliadoMarcar(false);
+                    document.getElementById('nro_afiliado').value = p.nro_afiliado || '';
                     calcularEdad();
                 } else if (auto) {
                     // Búsqueda automática: paciente nuevo; no se borra lo que ya se escribió.
                     document.getElementById('paciente_id').value = '';
+                    window.osCargada = '';
                 } else {
                     // Si no encuentra, asumimos nuevo sin preguntar (evitar confirm bloqueante)
                     // alert('Paciente no encontrado. Ingrese los datos para crearlo.');
@@ -572,6 +582,9 @@
                     document.getElementById('celular').value = '';
                     document.getElementById('patologia').value = '';
                     document.getElementById('obra_social_input').value = '';
+                    document.getElementById('nro_afiliado').value = '';
+                    window.osCargada = '';
+                    afiliadoMarcar(false);
 
                     document.getElementById('nombre').focus();
                 }
@@ -583,6 +596,23 @@
                 btn.disabled = false;
             }
         }
+
+        // N° de afiliado: si cambia la obra social, el número cargado era de la otra.
+        function afiliadoMarcar(on) {
+            const el = document.getElementById('nro_afiliado');
+            el.style.background = on ? '#fef9c3' : '';
+            el.placeholder = on ? 'Cambió la obra social: cargá el n° nuevo' : 'Como figura en la credencial';
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('obra_social_input').addEventListener('change', () => {
+                const os = (document.getElementById('obra_social_input').value || '').trim().toUpperCase();
+                if (window.osCargada && os !== window.osCargada.toUpperCase()) {
+                    document.getElementById('nro_afiliado').value = '';
+                    afiliadoMarcar(true);
+                }
+            });
+            document.getElementById('nro_afiliado').addEventListener('input', () => afiliadoMarcar(false));
+        });
 
         function calcularEdad() {
             const dob = document.getElementById('fecha_nacimiento').value;
@@ -1191,6 +1221,15 @@
                 return alert('La fecha de nacimiento no puede ser futura.');
             }
 
+            // Aviso suave: se puede agendar igual sin n° de afiliado.
+            const nroAfiliado = (document.getElementById('nro_afiliado').value || '').trim();
+            if (!nroAfiliado && !obraSocial.trim().startsWith('PARTICULAR')) {
+                if (!confirm('El paciente no tiene n° de afiliado cargado.\nSin ese dato facturación no puede presentar la prestación.\n\n¿Agendar igual?')) {
+                    document.getElementById('nro_afiliado').focus();
+                    return;
+                }
+            }
+
             const practicasIds = Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => parseInt(cb.value));
             if (practicasIds.length === 0) return alert('Seleccione al menos una práctica');
             const autError = autValidar(practicasIds);
@@ -1273,7 +1312,8 @@
                     sexo: document.getElementById('sexo').value || null,
                     telefono: document.getElementById('telefono').value || null,
                     celular: celular,
-                    obra_social_nombre: obraSocial
+                    obra_social_nombre: obraSocial,
+                    nro_afiliado: (document.getElementById('nro_afiliado').value || '').trim().toUpperCase() || null
                 };
 
                 let pRes;

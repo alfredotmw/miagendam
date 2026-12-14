@@ -14,6 +14,7 @@ class PacienteBase(BaseModel):
     email: Optional[EmailStr] = None
     direccion: Optional[str] = None
     obra_social_id: Optional[int] = None  # se elige desde el combo
+    nro_afiliado: Optional[str] = None  # n° de afiliado en esa obra social (lo usa facturación)
     medico_derivante_id: Optional[int] = None # 👈 Nuevo campo habilitado para update
     patologia: Optional[str] = None
 

@@ -1095,6 +1095,13 @@ window.openEditPatientModal = async function (patientId, turnoId = null) {
 
         document.getElementById('edit-telefono').value = p.celular || p.telefono || ''; // el número de contacto es el celular (WhatsApp)
         document.getElementById('edit-obra-social').value = p.obra_social ? p.obra_social.nombre : '';
+        // N° de afiliado: se recuerda con qué obra social se cargó.
+        const afEl = document.getElementById('edit-nro-afiliado');
+        if (afEl) {
+            afEl.value = p.nro_afiliado || '';
+            afEl.dataset.original = p.nro_afiliado || '';
+            afEl.dataset.os = p.obra_social ? p.obra_social.nombre : '';
+        }
         document.getElementById('edit-medico').value = p.medico_derivante ? p.medico_derivante.nombre : '';
 
         // Load Patologia (fallback to patient's central pathology)
@@ -1178,6 +1185,12 @@ async function submitEditPatient() {
         nombre, apellido, fecha_nacimiento, telefono, celular: telefono, dni, // se guarda también en celular: es el que usan el detalle del turno y los recordatorios
         obra_social_nombre, medico_derivante_nombre, patologia
     };
+    // Si cambió la obra social y no se tocó el afiliado, el número era de la otra:
+    // se manda vacío y el servidor lo borra.
+    const afEl = document.getElementById('edit-nro-afiliado');
+    const afVal = afEl ? (afEl.value || '').trim().toUpperCase() : '';
+    const osCambio = afEl && afEl.dataset.os && obra_social_nombre.trim().toUpperCase() !== afEl.dataset.os.toUpperCase();
+    if (afEl) payloadPaciente.nro_afiliado = (osCambio && afVal === (afEl.dataset.original || '').toUpperCase()) ? null : (afVal || null);
 
     const btn = document.querySelector('#editPatientModal .btn-primary');
     const originalText = btn.textContent;
