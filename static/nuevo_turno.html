@@ -986,11 +986,19 @@
             const t = String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ");
             return /MARCACION/.test(t) || /\bCONTROL (DE )?(RT|R T|RADIOTERAPIA)\b/.test(t);
         }
+        // Consultas (consultorios privados): por ahora no se facturan, no llevan autorización ni afiliado.
+        function autEsConsulta(p) {
+            if (!p) return false;
+            if (/CONSULTA/i.test(String(p.categoria || ""))) return true;
+            const n = String(p.nombre || "").trim().toUpperCase().replace(/\s+/g, " ");
+            return n === "CONSULTA" || n.startsWith("CONSULTA ");
+        }
+        function autSinAutorizacion(p) { return !!p && (autNoFacturable(p.nombre) || autEsConsulta(p)); }
         function autPracticas() {
             return Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => {
                 const p = (allPracticas || []).find(x => x.id === parseInt(cb.value)) || { id: parseInt(cb.value), nombre: "Práctica " + cb.value };
                 return p;
-            }).filter(p => !autNoFacturable(p.nombre));
+            }).filter(p => !autSinAutorizacion(p));
         }
         async function autCargarCodigos(p) {
             const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
@@ -1165,7 +1173,7 @@
         }
         document.getElementById('obra_social_input').addEventListener('input', () => { clearTimeout(window._autT); window._autT = setTimeout(renderAutorizaciones, 600); });
         function autIds(practicasIds) {
-            return practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !(p && autNoFacturable(p.nombre)); });
+            return practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !autSinAutorizacion(p); });
         }
         function autValidar(practicasIds) {
             for (const id of autIds(practicasIds)) {
@@ -1223,7 +1231,11 @@
 
             // Aviso suave: se puede agendar igual sin n° de afiliado.
             const nroAfiliado = (document.getElementById('nro_afiliado').value || '').trim();
-            if (!nroAfiliado && !obraSocial.trim().startsWith('PARTICULAR')) {
+            const soloConsultas = Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked'))
+                .map(cb => (allPracticas || []).find(x => x.id === parseInt(cb.value)))
+                .every(p => autEsConsulta(p));
+            const hayPracticas = document.querySelectorAll('input[name="practicas_ids"]:checked').length > 0;
+            if (!nroAfiliado && !obraSocial.trim().startsWith('PARTICULAR') && !(hayPracticas && soloConsultas)) {
                 if (!confirm('El paciente no tiene n° de afiliado cargado.\nSin ese dato facturación no puede presentar la prestación.\n\n¿Agendar igual?')) {
                     document.getElementById('nro_afiliado').focus();
                     return;

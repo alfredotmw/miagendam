@@ -45,6 +45,21 @@ def no_facturable(nombre: str) -> bool:
     return es_marcacion(nombre)
 
 
+def es_consulta(practica) -> bool:
+    """Consultas médicas (consultorios privados): por ahora no se facturan, así que no
+    llevan autorización. Por categoría CONSULTA_MEDICA o porque el nombre empieza con CONSULTA."""
+    cat = getattr(practica, "categoria", None)
+    cat = str(getattr(cat, "value", cat) or "").upper()
+    if "CONSULTA" in cat:
+        return True
+    nombre = " ".join(str(getattr(practica, "nombre", "") or "").upper().split())
+    return nombre == "CONSULTA" or nombre.startswith("CONSULTA ")
+
+
+def lleva_autorizacion(practica) -> bool:
+    return not (no_facturable(practica.nombre) or es_consulta(practica))
+
+
 def _rol(current_user: dict) -> str:
     return str(current_user.get("role") or "").upper()
 
@@ -281,7 +296,7 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
         except HTTPException:
             continue
         practicas = list(t.practicas or []) or ([t.practica] if t.practica else [])
-        practicas = [p for p in practicas if not no_facturable(p.nombre)]
+        practicas = [p for p in practicas if lleva_autorizacion(p)]
         items = []
         for p in practicas:
             f = auts.get((t.id, p.id))
