@@ -11,6 +11,7 @@ la carga del turno.
 """
 import json
 import os
+import re
 from datetime import date, datetime, timedelta
 from typing import List, Optional
 
@@ -58,6 +59,75 @@ def es_consulta(practica) -> bool:
 
 def lleva_autorizacion(practica) -> bool:
     return not (no_facturable(practica.nombre) or es_consulta(practica))
+
+
+# ---------------- Tratamiento de radioterapia autorizado en la TAC de marcación ----------------
+# La TAC de marcación no se factura, pero al darla la secretaria carga la autorización del
+# tratamiento de radioterapia (técnica, código del nomenclador y n° de autorización). Se guarda
+# en turno_autorizaciones con el turno de la TAC y la práctica de radioterapia (RT 3D, IMRT...).
+# El seguimiento de radioterapia toma de ahí la práctica a realizar. Facturación no se ve
+# afectada: la TAC de marcación no entra en sus prestaciones y la clave (turno, práctica) no
+# coincide con ninguna práctica facturable del turno.
+
+RT_MARCACION_TITULO = "Tratamiento de radioterapia (se autoriza con la TAC de marcación)"
+
+
+def es_tac_marcacion(nombre: str) -> bool:
+    """Solo la TAC de marcación (la TAC de control RT no lleva esta autorización)."""
+    from routers.estudios_sin_informe import _sin_acentos
+    texto = " ".join(re.sub(r"[^A-Z0-9]+", " ", _sin_acentos(nombre or "")).split())
+    return "MARCACION" in texto
+
+
+def es_practica_rt(practica) -> bool:
+    cat = getattr(practica, "categoria", None)
+    return "RADIOTERAP" in str(getattr(cat, "value", cat) or "").upper()
+
+
+def _practicas_de(turno: Turno) -> list:
+    return [p for p in (list(turno.practicas or []) or ([turno.practica] if turno.practica else [])) if p]
+
+
+def tiene_marcacion(turno: Turno) -> bool:
+    return any(es_tac_marcacion(p.nombre) for p in _practicas_de(turno))
+
+
+def _ids_rt(db: Session) -> set:
+    return {p.id for p in db.query(Practica).all() if es_practica_rt(p)}
+
+
+def _filas_rt_marcacion(db: Session, turno: Turno) -> list:
+    """Autorizaciones del tratamiento de RT guardadas en el turno de la TAC de marcación."""
+    propias = {p.id for p in _practicas_de(turno)}
+    rt = _ids_rt(db) - propias
+    if not rt:
+        return []
+    return (db.query(TurnoAutorizacion)
+            .filter(TurnoAutorizacion.turno_id == turno.id, TurnoAutorizacion.practica_id.in_(rt))
+            .order_by(TurnoAutorizacion.id).all())
+
+
+def _preparar_rt_marcacion(db: Session, turno: Turno, datos: List["AutorizacionIn"]) -> None:
+    """Si viene la autorización del tratamiento de RT en una TAC de marcación: una sola por turno.
+    Si la secretaria cambia la técnica (p. ej. de RT 3D a IMRT), se actualiza la misma fila
+    (no se borra nada)."""
+    propias = {p.id for p in _practicas_de(turno)}
+    ajenas = [a for a in datos if a.practica_id not in propias]
+    if not ajenas:
+        return
+    practicas = {p.id: p for p in db.query(Practica).filter(Practica.id.in_([a.practica_id for a in ajenas])).all()}
+    rt = [a for a in ajenas if practicas.get(a.practica_id) is not None and es_practica_rt(practicas[a.practica_id])]
+    if not rt:
+        return   # otras prácticas: mismo comportamiento de siempre
+    if not tiene_marcacion(turno):
+        raise HTTPException(422, "La autorización del tratamiento de radioterapia se carga en la TAC de marcación.")
+    if len(rt) > 1:
+        raise HTTPException(422, "Cargá un solo tratamiento de radioterapia por TAC de marcación.")
+    nueva = rt[0].practica_id
+    previas = _filas_rt_marcacion(db, turno)
+    if previas and not any(f.practica_id == nueva for f in previas):
+        previas[0].practica_id = nueva   # cambió la técnica: se reutiliza la fila existente
+        db.flush()
 
 
 def _rol(current_user: dict) -> str:
@@ -224,6 +294,7 @@ def guardar(turno_id: int, datos: List[AutorizacionIn], db: Session = Depends(ge
     _verificar_agenda(db, current_user, turno)
     datos = [_validar(a) for a in datos]
     try:
+        _preparar_rt_marcacion(db, turno, datos)
         _guardar_turno(db, turno_id, datos, current_user.get("id"))
         db.commit()
     except SQLAlchemyError as e:
@@ -284,6 +355,7 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
         if ids:
             for f in db.query(TurnoAutorizacion).filter(TurnoAutorizacion.turno_id.in_(ids)).all():
                 auts[(f.turno_id, f.practica_id)] = f
+        practicas_rt = sorted((p for p in db.query(Practica).all() if es_practica_rt(p)), key=lambda p: p.nombre)
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(503, NO_DISPONIBLE)
@@ -295,8 +367,8 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
             _verificar_agenda(db, current_user, t)
         except HTTPException:
             continue
-        practicas = list(t.practicas or []) or ([t.practica] if t.practica else [])
-        practicas = [p for p in practicas if lleva_autorizacion(p)]
+        todas = _practicas_de(t)
+        practicas = [p for p in todas if lleva_autorizacion(p)]
         items = []
         for p in practicas:
             f = auts.get((t.id, p.id))
@@ -304,6 +376,14 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
                 continue
             items.append({"practica_id": p.id, "practica": p.nombre,
                           "estado": f.estado if f else "sin_cargar", "motivo": f.motivo if f else None})
+        marcacion = any(es_tac_marcacion(p.nombre) for p in todas)
+        if marcacion:   # TAC de marcación: falta autorizar el tratamiento de radioterapia
+            propias = {p.id for p in todas}
+            f = next((a for p in practicas_rt if p.id not in propias for a in [auts.get((t.id, p.id))] if a), None)
+            if not (f and f.estado == "autorizada"):
+                items.append({"practica_id": f.practica_id if f else None, "practica": RT_MARCACION_TITULO,
+                              "estado": f.estado if f else "sin_cargar", "motivo": f.motivo if f else None,
+                              "rt_marcacion": True})
         if items:
             pac = t.paciente
             out.append({"turno_id": t.id, "fecha": t.fecha.date().isoformat(), "hora": (t.hora or "")[:5],
@@ -311,9 +391,10 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
                         "paciente": f"{pac.apellido}, {pac.nombre}" if pac else "", "dni": pac.dni if pac else "",
                         "obra_social_id": pac.obra_social_id if pac else None,
                         "obra_social": pac.obra_social.nombre if pac and getattr(pac, "obra_social", None) else "",
-                        "practicas": items, "_rt": _es_rt(t), "_pac": t.paciente_id, "_ag": t.agenda_id})
+                        "practicas": items, "_rt": _es_rt(t) and not marcacion, "_pac": t.paciente_id, "_ag": t.agenda_id})
     out = _agrupar_tratamientos(db, out, desde)
-    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "motivos": MOTIVOS, "turnos": out}
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "motivos": MOTIVOS, "turnos": out,
+            "practicas_rt": [{"id": p.id, "nombre": p.nombre} for p in practicas_rt]}
 
 
 def _es_rt(t: Turno) -> bool:

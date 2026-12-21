@@ -994,11 +994,34 @@
             return n === "CONSULTA" || n.startsWith("CONSULTA ");
         }
         function autSinAutorizacion(p) { return !!p && (autNoFacturable(p.nombre) || autEsConsulta(p)); }
+        // TAC de marcación: se carga la autorización del tratamiento de radioterapia (técnica, código y n°).
+        // Se guarda con el turno de la TAC y la práctica de radioterapia elegida; de ahí la toma el seguimiento RT.
+        let rtTratId = null;
+        function autEsMarcacion(nombre) {
+            return /MARCACION/.test(String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase());
+        }
+        function autRtPracticas() { return (allPracticas || []).filter(p => /RADIOTERAP/i.test(String(p.categoria || ""))); }
+        function autHayMarcacion(ids) {
+            return (ids || []).some(id => { const p = (allPracticas || []).find(x => x.id === id); return p && autEsMarcacion(p.nombre); });
+        }
+        function autIdsMarcados() { return Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => parseInt(cb.value)); }
         function autPracticas() {
-            return Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => {
+            const ps = Array.from(document.querySelectorAll('input[name="practicas_ids"]:checked')).map(cb => {
                 const p = (allPracticas || []).find(x => x.id === parseInt(cb.value)) || { id: parseInt(cb.value), nombre: "Práctica " + cb.value };
                 return p;
             }).filter(p => !autSinAutorizacion(p));
+            if (rtTratId && autHayMarcacion(autIdsMarcados())) {
+                const rt = autRtPracticas().find(x => x.id === rtTratId);
+                if (rt && !ps.some(x => x.id === rt.id)) ps.push({ ...rt, _rtTrat: true });
+            }
+            return ps;
+        }
+        function autRtSelectorHtml() {
+            const ops = autRtPracticas().map(p => `<option value="${p.id}" ${p.id === rtTratId ? "selected" : ""}>${autEsc(p.nombre)}</option>`).join("");
+            return `<div class="aut-row ${rtTratId ? "ok" : ""}">
+                <div class="aut-tit">Tratamiento de radioterapia autorizado (TAC de marcación) *</div>
+                <p style="color:#718096; font-size:0.85rem; margin:0.2rem 0 0.4rem;">Elegí la técnica autorizada por la obra social. El seguimiento de radioterapia toma de acá la práctica a realizar.</p>
+                <select id="rt_trat_sel"><option value="">— Elegir técnica —</option>${ops}</select></div>`;
         }
         async function autCargarCodigos(p) {
             const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
@@ -1018,9 +1041,11 @@
         function renderAutorizaciones() {
             const box = document.getElementById('aut_box'), lista = document.getElementById('aut_lista');
             const ps = autPracticas();
-            box.style.display = ps.length ? '' : 'none';
+            const marcacion = autHayMarcacion(autIdsMarcados());
+            if (!marcacion) rtTratId = null;
+            box.style.display = ps.length || marcacion ? '' : 'none';
             const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
-            lista.innerHTML = ps.map(p => {
+            lista.innerHTML = (marcacion ? autRtSelectorHtml() : "") + ps.map(p => {
                 const st = autState[p.id] = autState[p.id] || { estado: null };
                 const k = os + "|" + p.id, cod = autCodigos[k];
                 if (cod === undefined && os) autCargarCodigos(p);
@@ -1046,7 +1071,7 @@
                     campos = `<div class="aut-campos"><label>Motivo<select data-p="${p.id}" data-f="motivo"><option value="">— Elegir —</option>${AUT_MOTIVOS.map(m => `<option ${st.motivo === m ? "selected" : ""}>${m}</option>`).join("")}</select></label></div>`;
                 }
                 return `<div class="aut-row ${st.estado === "autorizada" ? "ok" : st.estado === "pendiente" ? "pend" : ""}">
-                    <div class="aut-tit">${autEsc(p.nombre)}${presu ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· sin convenio: por presupuesto (no lleva autorización)</span>' : ""}${cod && cod.radioterapia ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· ' + (presu ? "un solo presupuesto" : "una sola autorización") + ' para todo el tratamiento (se guarda en cada sesión)</span>' : ""}</div>
+                    <div class="aut-tit">${p._rtTrat ? "Radioterapia · " : ""}${autEsc(p.nombre)}${presu ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· sin convenio: por presupuesto (no lleva autorización)</span>' : ""}${p._rtTrat ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· autorización del tratamiento completo</span>' : cod && cod.radioterapia ? ' <span style="font-weight:400;color:#4a5568;font-size:0.85rem">· ' + (presu ? "un solo presupuesto" : "una sola autorización") + ' para todo el tratamiento (se guarda en cada sesión)</span>' : ""}</div>
                     <div class="aut-opts">
                         <label><input type="radio" name="aut_${p.id}" data-p="${p.id}" data-f="estado" value="autorizada" ${st.estado === "autorizada" ? "checked" : ""}> ${presu ? "Presupuesto aprobado" : "Autorizada"}</label>
                         <label><input type="radio" name="aut_${p.id}" data-p="${p.id}" data-f="estado" value="pendiente" ${st.estado === "pendiente" ? "checked" : ""}> Pendiente</label>
@@ -1114,6 +1139,14 @@
         document.addEventListener('change', ev => {
             const el = ev.target, pid = el && el.dataset ? el.dataset.p : null;
             if (el && el.id === 'obra_social_input') { renderAutorizaciones(); return; }
+            if (el && el.id === 'rt_trat_sel') {
+                const nuevo = parseInt(el.value) || null;
+                if (rtTratId && nuevo && autState[rtTratId] && !autState[nuevo]) {   // cambia la técnica: conserva n° y estado
+                    const prev = autState[rtTratId];
+                    autState[nuevo] = { estado: prev.estado, nro_autorizacion: prev.nro_autorizacion, motivo: prev.motivo };
+                }
+                rtTratId = nuevo; renderAutorizaciones(); return;
+            }
             if (!pid) return;
             const st = autState[pid];
             const os = (document.getElementById('obra_social_input').value || "").trim().toUpperCase();
@@ -1173,9 +1206,12 @@
         }
         document.getElementById('obra_social_input').addEventListener('input', () => { clearTimeout(window._autT); window._autT = setTimeout(renderAutorizaciones, 600); });
         function autIds(practicasIds) {
-            return practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !autSinAutorizacion(p); });
+            const ids = practicasIds.filter(id => { const p = (allPracticas || []).find(x => x.id === id); return !autSinAutorizacion(p); });
+            if (rtTratId && autHayMarcacion(practicasIds) && !ids.includes(rtTratId)) ids.push(rtTratId);
+            return ids;
         }
         function autValidar(practicasIds) {
+            if (autHayMarcacion(practicasIds) && !rtTratId) return "Elegí el tratamiento de radioterapia autorizado (técnica) para la TAC de marcación.";
             for (const id of autIds(practicasIds)) {
                 const st = autState[id] || {}, p = (allPracticas || []).find(x => x.id === id) || { nombre: "la práctica" };
                 if (!st.estado) return `Indicá si "${p.nombre}" está autorizada o pendiente.`;

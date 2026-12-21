@@ -132,15 +132,29 @@
             aplicarFiltros();
         }
 
-        function fila(t, p) {
-            const k = t.turno_id + '|' + p.practica_id;
+        // TAC de marcación: autorización del tratamiento de radioterapia (se elige la técnica).
+        function filaRt(t, p) {
+            const k = t.turno_id + '|rt';
+            const st = estado[k] = estado[k] || { estado: 'autorizada', rt_pid: p.practica_id || null };
+            const ops = (datos.practicas_rt || []).map(r => `<option value="${r.id}" ${String(r.id) === String(st.rt_pid) ? 'selected' : ''}>${esc(r.nombre)}</option>`).join('');
+            const selRt = `<label>Técnica autorizada<select data-k="${k}" data-f="rtsel"><option value="">— Elegir técnica —</option>${ops}</select></label>`;
+            if (!st.rt_pid) {
+                const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+                return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}<div class="au-campos">${selRt}</div></div>`;
+            }
+            return fila(t, { ...p, practica_id: st.rt_pid }, k, selRt);
+        }
+
+        function fila(t, p, kForzada, extraHtml) {
+            if (p.rt_marcacion && !kForzada) return filaRt(t, p);
+            const k = kForzada || (t.turno_id + '|' + p.practica_id);
             const st = estado[k] = estado[k] || { estado: 'autorizada' };
             const ck = t.obra_social_id + '|' + p.practica_id;
             if (t.obra_social_id && codigos[ck] === undefined) traerCodigos(t.obra_social_id, p.practica_id);
             const cod = codigos[ck];
             const lista = cod && cod.codigos ? cod.codigos : [];
             if (!st.codigo && !st._tocado && lista.length) { const h = lista.find(c => c.habitual); if (h) { st.codigo = h.codigo; st.codigo_ref = h.id; st.codigo_descripcion = h.descripcion; } }
-            const esTac = !t.tratamiento && /TAC|TOMOGRAF/i.test(p.practica) && !(cod && cod.presupuesto);
+            const esTac = !t.tratamiento && !p.rt_marcacion && /TAC|TOMOGRAF/i.test(p.practica) && !(cod && cod.presupuesto);
             const presu = !!(cod && cod.presupuesto);   // sin convenio: expediente y monto aprobado
             const capitada = cod && (cod.capitada || (cod.marca_capitada && st.capitado)), pactado = cod && (cod.valor_por_practica || presu) && !st.capitado;
             const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
@@ -148,13 +162,14 @@
             const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}${presu ? ' <span class="au-sub">· sin convenio: por presupuesto</span>' : ''}
                 <div class="au-campos">
+                    ${extraHtml || ''}
                     <label>${presu ? 'Código (opcional)' : 'Código autorizado'}${capitada ? ' (opcional: capitada)' : ''}${busca}${sel}</label>
                     ${capitada ? '' : extrasHtml(k, ck, st, lista)}
                     <label>${presu ? 'N° de expediente' : 'N° de autorización'}<input type="text" data-k="${k}" data-f="nro" value="${esc(st.nro_autorizacion || '')}" maxlength="60"></label>
                     ${cod && cod.marca_capitada ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="capitado" ${st.capitado ? 'checked' : ''}> Capitada (no se factura)</span></label>` : ''}
                     ${pactado ? `<label>${presu ? 'Monto aprobado ($)' : 'Valor autorizado ($)'}<input type="text" inputmode="decimal" data-k="${k}" data-f="valor" value="${esc(st.valor_txt || '')}" placeholder="Ej: 150.000,00" maxlength="20"></label>` : ''}
                     ${esTac ? `<label><span><input type="checkbox" data-k="${k}" data-ck="${ck}" data-f="contraste" ${st.contraste ? 'checked' : ''}> Con contraste</span></label>` : ''}
-                    <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}" data-ck="${ck}">${t.tratamiento ? 'Guardar en las ' + t.tratamiento.sesiones + ' sesiones' : 'Guardar'}</button>
+                    <button class="au-btn" data-t="${t.turno_id}" data-p="${p.practica_id}" data-k="${k}" data-ck="${ck}">${t.tratamiento ? 'Guardar en las ' + t.tratamiento.sesiones + ' sesiones' : 'Guardar'}</button>
                 </div></div>`;
         }
 
@@ -217,6 +232,10 @@
             const el = ev.target, k = el.dataset && el.dataset.k;
             if (!k) return;
             const st = estado[k], cod = codigos[el.dataset.ck] || {};
+            if (el.dataset.f === 'rtsel') {   // cambia la técnica: se vuelve a proponer el código habitual
+                Object.assign(st, { rt_pid: parseInt(el.value) || null, codigo: '', codigo_ref: null, codigo_descripcion: null, _tocado: false, extras: [] });
+                pintar(); return;
+            }
             if (el.dataset.f === 'codsel') { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._tocado = true; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ''; st.codigo_descripcion = c ? c.descripcion : null; }
             if (el.dataset.f === 'capitado') { st.capitado = el.checked; pintar(); return; }
             if (el.dataset.f === 'extsel') {
@@ -256,7 +275,7 @@
         document.addEventListener('click', async ev => {
             const b = ev.target.closest('.au-btn');
             if (!b) return;
-            const st = estado[b.dataset.t + '|' + b.dataset.p], inf = codigos[b.dataset.ck] || {};
+            const st = estado[b.dataset.k || (b.dataset.t + '|' + b.dataset.p)], inf = codigos[b.dataset.ck] || {};
             const cap = inf.capitada || (inf.marca_capitada && st.capitado);
             if (inf.presupuesto && !cap) {
                 if (!st.nro_autorizacion) return alert('Cargá el n° de expediente.');
@@ -273,7 +292,7 @@
                 codigos_extra: cap ? [] : (st.extras || []).filter(x => x.codigo).map(x => ({ codigo: x.codigo, ref: x.ref || null, descripcion: x.descripcion || null })) };
             const t = datos.turnos.find(x => String(x.turno_id) === b.dataset.t);
             b.disabled = true;
-            const r = t && t.tratamiento
+            const r = t && t.tratamiento && !String(b.dataset.k || '').endsWith('|rt')
                 ? await fetch('/turnos/autorizaciones/tratamiento', { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ turno_ids: t.tratamiento.turno_ids, autorizacion: aut }) })
                 : await fetch(`/turnos/${b.dataset.t}/autorizaciones`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' },
