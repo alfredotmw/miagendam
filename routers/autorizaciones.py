@@ -80,8 +80,13 @@ def es_tac_marcacion(nombre: str) -> bool:
 
 
 def es_practica_rt(practica) -> bool:
+    """Técnica de tratamiento de radioterapia (RT 3D, IMRT, radiocirugía...). La verificación en
+    equipo RT es de categoría RADIOTERAPIA pero no es una técnica: no entra."""
     cat = getattr(practica, "categoria", None)
-    return "RADIOTERAP" in str(getattr(cat, "value", cat) or "").upper()
+    if "RADIOTERAP" not in str(getattr(cat, "value", cat) or "").upper():
+        return False
+    from routers.estudios_sin_informe import _sin_acentos
+    return "VERIFICACION" not in _sin_acentos(getattr(practica, "nombre", "") or "").upper()
 
 
 def _practicas_de(turno: Turno) -> list:

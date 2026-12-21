@@ -33,7 +33,8 @@ def client():
     torax = Practica(nombre="TAC DE TORAX", categoria="TOMOGRAFIA")
     rt3d = Practica(nombre="RT 3D", categoria="RADIOTERAPIA")
     imrt = Practica(nombre="IMRT", categoria="RADIOTERAPIA")
-    db.add_all([os_, ag, marc, ctrl, torax, rt3d, imrt])
+    verif = Practica(nombre="VERIFICACIÓN EN EQUIPO RT", categoria="RADIOTERAPIA")   # no es una técnica
+    db.add_all([os_, ag, marc, ctrl, torax, rt3d, imrt, verif])
     db.commit()
     pa = Paciente(nombre="PRUEBA", apellido="FICTICIO", dni="99000077", obra_social_id=os_.id)
     db.add(pa)

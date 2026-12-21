@@ -1000,7 +1000,10 @@
         function autEsMarcacion(nombre) {
             return /MARCACION/.test(String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase());
         }
-        function autRtPracticas() { return (allPracticas || []).filter(p => /RADIOTERAP/i.test(String(p.categoria || ""))); }
+        function autRtPracticas() {   // técnicas de RT (la verificación en equipo RT no es una técnica)
+            return (allPracticas || []).filter(p => /RADIOTERAP/i.test(String(p.categoria || ""))
+                && !/VERIFICACION/.test(String(p.nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase()));
+        }
         function autHayMarcacion(ids) {
             return (ids || []).some(id => { const p = (allPracticas || []).find(x => x.id === id); return p && autEsMarcacion(p.nombre); });
         }
