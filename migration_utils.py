@@ -410,3 +410,14 @@ def check_and_migrate_db(engine: Engine):
                     logger.info(f"✅ Columna '{col}' agregada a 'turno_autorizaciones'.")
     except Exception as e:
         logger.warning(f"⚠️ No se pudieron verificar las columnas de 'turno_autorizaciones': {e}")
+
+    # 10. Obra social por fecha (la tabla la crea create_all): el usuario de solo lectura que ya lee las
+    #     autorizaciones (facturación) necesita leerla también. Solo SELECT y solo si ese usuario existe.
+    try:
+        if engine.dialect.name == "postgresql" and inspect(engine).has_table("paciente_coberturas"):
+            with engine.connect() as conn:
+                if conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname='portal_medico_coc_reader'")).first():
+                    conn.execute(text("GRANT SELECT ON paciente_coberturas TO portal_medico_coc_reader"))
+                    conn.commit()
+    except Exception as e:
+        logger.warning(f"⚠️ No se pudo dar lectura de 'paciente_coberturas' a facturación: {e}")

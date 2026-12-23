@@ -14,4 +14,5 @@ from .agenda_practica import AgendaPractica # 👈 NUEVO AGENDA PRACTICA
 from .turno_estudio_link import TurnoEstudioLink # 👈 LINK DE ESTUDIO (tabla separada)
 from .turno_estudio_archivo import TurnoEstudioArchivo # 👈 INFORME PDF (tabla separada)
 from .feriado import Feriado # 👈 FERIADOS (tabla separada)
+from .paciente_cobertura import PacienteCobertura # 👈 OBRA SOCIAL POR FECHA (tabla separada)
 from .turno_autorizacion import TurnoAutorizacion # 👈 AUTORIZACIÓN OBRA SOCIAL (tabla separada)

@@ -78,6 +78,10 @@ def download_backup(
             p_dict = {c.name: getattr(p, c.name) for c in p.__table__.columns}
             backup_data["pacientes"].append(p_dict)
 
+        # 1.5 Obra social por fecha
+        cobs = db.execute(text("SELECT * FROM paciente_coberturas")).fetchall()
+        backup_data["paciente_coberturas"] = [dict(row._mapping) for row in cobs]
+
         # 2. Turnos
         turnos = db.query(Turno).all()
         for t in turnos:

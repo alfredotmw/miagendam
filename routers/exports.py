@@ -61,7 +61,7 @@ def export_turnos(
         medico_derivante = t.medico_derivante.nombre if t.medico_derivante else ""
 
         # Obra Social
-        obra_social_nombre = t.paciente.obra_social.nombre if t.paciente and t.paciente.obra_social else ""
+        obra_social_nombre = t.obra_social_nombre or ""  # la del día del turno
 
         # Patología: ya existe columna t.patologia
         patologia_val = t.patologia if t.patologia else ""

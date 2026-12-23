@@ -260,6 +260,7 @@
                             <input type="text" id="obra_social_input" list="obras_list"
                                 placeholder="Buscar o escribir nueva..." style="text-transform: uppercase;">
                             <datalist id="obras_list"></datalist>
+                            <div id="nt-cobertura"></div>
                         </div>
 
                         <div class="form-group">
@@ -414,6 +415,7 @@
         </div>
     </div>
 
+    <script src="/static/js/cobertura.js?v=1"></script>
     <script>
         const token = localStorage.getItem('token');
         if (!token) window.location.href = '/static/login.html';
@@ -557,17 +559,17 @@
                     document.getElementById('celular').value = p.celular || '';
                     document.getElementById('patologia').value = p.patologia || '';
 
-                    if (p.obra_social) {
-                        document.getElementById('obra_social_input').value = p.obra_social.nombre;
-                    }
-                    window.osCargada = p.obra_social ? p.obra_social.nombre : '';
+                    // La obra social que rige el día del turno (o hoy, si todavía no hay fecha)
+                    cobTurno().cargar(p, fechaDelTurno());
+                    window.osCargada = cobTurno().original();
                     afiliadoMarcar(false);
-                    document.getElementById('nro_afiliado').value = p.nro_afiliado || '';
+                    renderAutorizaciones();
                     calcularEdad();
                 } else if (auto) {
                     // Búsqueda automática: paciente nuevo; no se borra lo que ya se escribió.
                     document.getElementById('paciente_id').value = '';
                     window.osCargada = '';
+                    cobTurno().cargar(null);
                 } else {
                     // Si no encuentra, asumimos nuevo sin preguntar (evitar confirm bloqueante)
                     // alert('Paciente no encontrado. Ingrese los datos para crearlo.');
@@ -584,6 +586,7 @@
                     document.getElementById('obra_social_input').value = '';
                     document.getElementById('nro_afiliado').value = '';
                     window.osCargada = '';
+                    cobTurno().cargar(null);
                     afiliadoMarcar(false);
 
                     document.getElementById('nombre').focus();
@@ -597,6 +600,31 @@
             }
         }
 
+        // Obra social por fecha: la que rige el día del turno.
+        function cobTurno() {
+            if (!window._cobTurno) window._cobTurno = Cobertura({
+                caja: document.getElementById('nt-cobertura'), os: document.getElementById('obra_social_input'),
+                afiliado: document.getElementById('nro_afiliado'), token,
+                alCambiar: () => { window.osCargada = window._cobTurno.original(); renderAutorizaciones(); }
+            });
+            return window._cobTurno;
+        }
+        function fechaDelTurno() {
+            if (document.getElementById('multi_day_container').style.display !== 'none') {
+                if (window.rtPlan && window.rtPlan.length) return window.rtPlan[0].fecha;
+                const cb = document.querySelector('input[name="fechas_multi"]:checked');
+                return cb ? cb.value : (document.getElementById('rt_inicio').value || null);
+            }
+            return document.getElementById('fecha').value || null;
+        }
+        function cobFechaCambio() {
+            if (cobTurno().fechaTurno(fechaDelTurno())) {
+                window.osCargada = cobTurno().original();
+                afiliadoMarcar(false);
+                renderAutorizaciones();
+            }
+        }
+
         // N° de afiliado: si cambia la obra social, el número cargado era de la otra.
         function afiliadoMarcar(on) {
             const el = document.getElementById('nro_afiliado');
@@ -604,6 +632,7 @@
             el.placeholder = on ? 'Cambió la obra social: cargá el n° nuevo' : 'Como figura en la credencial';
         }
         document.addEventListener('DOMContentLoaded', () => {
+            ['fecha', 'rt_inicio'].forEach(id => document.getElementById(id).addEventListener('change', cobFechaCambio));
             document.getElementById('obra_social_input').addEventListener('change', () => {
                 const os = (document.getElementById('obra_social_input').value || '').trim().toUpperCase();
                 if (window.osCargada && os !== window.osCargada.toUpperCase()) {
@@ -1303,6 +1332,15 @@
                 if (singleDate) selectedDates.push(singleDate);
             }
             if (selectedDates.length === 0) return alert('Seleccione al menos una fecha');
+            const cobError = cobTurno().error();
+            if (cobError) return alert(cobError);
+            // Si la fecha elegida cae con otra obra social (cambio programado), se muestra antes de guardar.
+            if (cobTurno().fechaTurno([...selectedDates].sort()[0])) {
+                window.osCargada = cobTurno().original();
+                renderAutorizaciones();
+                document.getElementById('obra_social_input').scrollIntoView({ block: 'center' });
+                return alert('Para esa fecha el paciente tiene ' + cobTurno().original() + '. Revisá la obra social y la autorización, y volvé a confirmar.');
+            }
 
             // 🟢 SECURITY CHECK: Verify Duplicates
             const pacienteIdVal = document.getElementById('paciente_id').value;
@@ -1364,7 +1402,8 @@
                     telefono: document.getElementById('telefono').value || null,
                     celular: celular,
                     obra_social_nombre: obraSocial,
-                    nro_afiliado: (document.getElementById('nro_afiliado').value || '').trim().toUpperCase() || null
+                    nro_afiliado: (document.getElementById('nro_afiliado').value || '').trim().toUpperCase() || null,
+                    ...cobTurno().datos()
                 };
 
                 let pRes;

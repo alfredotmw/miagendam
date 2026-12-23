@@ -668,6 +668,7 @@
                         <label>Obra Social</label>
                         <input type="text" id="edit-obra-social" class="form-input" list="os-list"
                             placeholder="Buscar Obra Social...">
+                        <div id="edit-cobertura"></div>
                     </div>
                     <div class="form-group" style="grid-column: 1 / -1;">
                         <label>N° de afiliado</label>
@@ -915,6 +916,7 @@
         <!-- Javascript will populate this -->
     </datalist>
 
+    <script src="/static/js/cobertura.js?v=1"></script>
     <script>
         const token = localStorage.getItem('token');
         if (!token) window.location.href = '/static/login.html';
@@ -1584,6 +1586,11 @@
                     afEl.dataset.original = p.nro_afiliado || '';
                     afEl.dataset.os = p.obra_social ? p.obra_social.nombre : '';
                 }
+                if (!window.cobEdit) window.cobEdit = Cobertura({
+                    caja: document.getElementById('edit-cobertura'), os: document.getElementById('edit-obra-social'),
+                    afiliado: document.getElementById('edit-nro-afiliado'), token, alCambiar: () => { if (currentDni) fetchAndRender(currentDni); }
+                });
+                window.cobEdit.cargar(p);  // obra social de hoy y sus cambios
                 // Since I updated schema, p.medico_derivante should be object {id, nombre}
                 document.getElementById('edit-medico').value = p.medico_derivante ? p.medico_derivante.nombre : '';
                 document.getElementById('edit-patologia').value = p.patologia || '';
@@ -1626,6 +1633,9 @@
             const afVal = afEl ? (afEl.value || '').trim().toUpperCase() : '';
             const osCambio = afEl && afEl.dataset.os && obra_social_nombre.trim().toUpperCase() !== afEl.dataset.os.toUpperCase();
             if (afEl) payload.nro_afiliado = (osCambio && afVal === (afEl.dataset.original || '').toUpperCase()) ? null : (afVal || null);
+            const cobError = window.cobEdit && window.cobEdit.error();
+            if (cobError) return alert(cobError);
+            if (window.cobEdit) Object.assign(payload, window.cobEdit.datos());
 
             try {
                 const res = await fetch(`/pacientes/${currentPatientId}`, {

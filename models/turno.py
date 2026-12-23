@@ -43,3 +43,11 @@ class Turno(Base):
     modificado_por = relationship("User", foreign_keys=[modificado_por_id])
     recordatorio_usuario = relationship("User", foreign_keys=[recordatorio_usuario_id])
 
+    # Obra social que tenía el paciente el día del turno (no la actual).
+    @property
+    def obra_social(self):
+        return self.paciente.obra_social_en(self.fecha) if self.paciente else None
+
+    @property
+    def obra_social_nombre(self):
+        return self.obra_social.nombre if self.obra_social else None

@@ -43,6 +43,15 @@ async def add_cache_control_header(request: Request, call_next):
         response.headers["Expires"] = "0"
     return response
 
+# 👉 Cambios de obra social programados: el primer uso de cada día aplica los que empiezan a regir
+@app.middleware("http")
+async def aplicar_coberturas_del_dia(request: Request, call_next):
+    if not request.url.path.startswith(("/static", "/health")):
+        from fastapi.concurrency import run_in_threadpool
+        from services.coberturas import revisar_dia
+        await run_in_threadpool(revisar_dia)
+    return await call_next(request)
+
 from fastapi.staticfiles import StaticFiles
 app.mount("/static", StaticFiles(directory="static"), name="static")
 

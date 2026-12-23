@@ -276,7 +276,7 @@ def estudios_sin_informe(
                 "paciente": f"{p.apellido}, {p.nombre}" if p else "",
                 "dni": p.dni if p else "",
                 "celular": (p.celular or p.telefono or "") if p else "",
-                "obra_social": p.obra_social.nombre if p and p.obra_social else "",
+                "obra_social": t.obra_social_nombre or "",
                 "medico_derivante": t.medico_derivante.nombre if t.medico_derivante else "",
             }
             por_clave[clave] = fila

@@ -8,6 +8,8 @@ from models.medico import MedicoDerivante # 👈 Import
 from schemas.paciente import PacienteCreate, PacienteUpdate, PacienteOut
 from typing import List, Optional
 from datetime import date
+from pydantic import BaseModel
+from services import coberturas
 import re
 
 router = APIRouter(
@@ -251,21 +253,21 @@ def actualizar_paciente(paciente_id: int, datos: PacienteUpdate, db: Session = D
     if datos.medico_derivante_id:
         update_data['medico_derivante_id'] = datos.medico_derivante_id
 
-    # Si cambia la obra social y no viene un n° de afiliado nuevo, el anterior era de
-    # la otra obra social: se borra para que no se facture con un número equivocado.
-    nuevo_os = update_data.get('obra_social_id')
-    afiliado_nuevo = _normalizar_afiliado(update_data.get('nro_afiliado'))
-    if nuevo_os and paciente.obra_social_id and nuevo_os != paciente.obra_social_id and not afiliado_nuevo:
-        paciente.nro_afiliado = None
-    if 'nro_afiliado' in update_data:
-        update_data['nro_afiliado'] = afiliado_nuevo
+    # Obra social y n° de afiliado: el cambio rige desde una fecha y lo anterior se mantiene
+    # (services/coberturas.py). Sin n° nuevo queda vacío: el que había era de la otra obra social.
+    _validar_fecha_nacimiento(update_data.get("fecha_nacimiento"))
+    coberturas.guardar(db, paciente, update_data.pop('obra_social_id', None),
+                       _normalizar_afiliado(update_data.pop('nro_afiliado', None)),
+                       desde=update_data.pop('obra_social_desde', None),
+                       correccion=update_data.pop('obra_social_correccion', False),
+                       referencia=update_data.pop('obra_social_referencia', None),
+                       uid=current_user.get("id"))
 
     # Un dato vacío no borra lo que ya estaba cargado (ver CAMPOS_QUE_NO_SE_BORRAN).
     for campo in CAMPOS_QUE_NO_SE_BORRAN:
         if campo in update_data and (update_data[campo] is None or
                                      (isinstance(update_data[campo], str) and not update_data[campo].strip())):
             del update_data[campo]
-    _validar_fecha_nacimiento(update_data.get("fecha_nacimiento"))
 
     for key, value in update_data.items():
         if isinstance(value, str): # FORCE UPPERCASE & STRIP
@@ -275,6 +277,42 @@ def actualizar_paciente(paciente_id: int, datos: PacienteUpdate, db: Session = D
     db.commit()
     db.refresh(paciente)
     return paciente
+
+
+# 🟢 Cambios de obra social: impacto, corregir la fecha del último y anularlo
+class CoberturaFechaIn(BaseModel):
+    desde: date
+
+
+def _solo_recepcion(current_user: dict):
+    if str(current_user.get("role") or "").upper() not in ("ADMIN", "RECEPCION"):
+        raise HTTPException(status_code=403, detail="Solo recepción o administración cambian la obra social.")
+
+
+@router.get("/{paciente_id}/coberturas/impacto")
+def impacto_cobertura(paciente_id: int, desde: date, db: Session = Depends(get_db),
+                      current_user: dict = Depends(get_current_user)):
+    return coberturas.impacto(db, paciente_id, desde)
+
+
+@router.put("/{paciente_id}/coberturas/{cobertura_id}", response_model=PacienteOut)
+def cambiar_fecha_cobertura(paciente_id: int, cobertura_id: int, datos: CoberturaFechaIn,
+                            db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    _solo_recepcion(current_user)
+    p = coberturas.cambiar_fecha(db, paciente_id, cobertura_id, datos.desde, current_user.get("id"))
+    db.commit()
+    db.refresh(p)
+    return p
+
+
+@router.post("/{paciente_id}/coberturas/{cobertura_id}/anular", response_model=PacienteOut)
+def anular_cobertura(paciente_id: int, cobertura_id: int, db: Session = Depends(get_db),
+                     current_user: dict = Depends(get_current_user)):
+    _solo_recepcion(current_user)
+    p = coberturas.anular(db, paciente_id, cobertura_id, current_user.get("id"))
+    db.commit()
+    db.refresh(p)
+    return p
 
 
 # 🟢 Eliminar paciente

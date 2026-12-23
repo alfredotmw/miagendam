@@ -1102,6 +1102,11 @@ window.openEditPatientModal = async function (patientId, turnoId = null) {
             afEl.dataset.original = p.nro_afiliado || '';
             afEl.dataset.os = p.obra_social ? p.obra_social.nombre : '';
         }
+        if (!window.cobEdit) window.cobEdit = Cobertura({
+            caja: document.getElementById('edit-cobertura'), os: document.getElementById('edit-obra-social'),
+            afiliado: document.getElementById('edit-nro-afiliado'), token, alCambiar: () => loadSlots()
+        });
+        window.cobEdit.cargar(p);  // obra social de hoy y sus cambios
         document.getElementById('edit-medico').value = p.medico_derivante ? p.medico_derivante.nombre : '';
 
         // Load Patologia (fallback to patient's central pathology)
@@ -1191,6 +1196,10 @@ async function submitEditPatient() {
     const afVal = afEl ? (afEl.value || '').trim().toUpperCase() : '';
     const osCambio = afEl && afEl.dataset.os && obra_social_nombre.trim().toUpperCase() !== afEl.dataset.os.toUpperCase();
     if (afEl) payloadPaciente.nro_afiliado = (osCambio && afVal === (afEl.dataset.original || '').toUpperCase()) ? null : (afVal || null);
+
+    const cobError = window.cobEdit && window.cobEdit.error();
+    if (cobError) return alert(cobError);
+    if (window.cobEdit) Object.assign(payloadPaciente, window.cobEdit.datos());
 
     const btn = document.querySelector('#editPatientModal .btn-primary');
     const originalText = btn.textContent;
@@ -1359,7 +1368,7 @@ window.openTurnoDetails = async function (turnoId) {
         const p = turno.paciente;
         document.getElementById('dt-paciente').textContent = p ? `${p.nombre} ${p.apellido}`.toUpperCase() : '-';
         document.getElementById('dt-dni').textContent = p ? p.dni : '-';
-        document.getElementById('dt-obra-social').textContent = p && p.obra_social ? p.obra_social.nombre.toUpperCase() : '-';
+        document.getElementById('dt-obra-social').textContent = (turno.obra_social_nombre || '-').toUpperCase(); // la del día del turno
         document.getElementById('dt-telefono').textContent = p ? (p.celular || p.telefono || '-') : '-';
         
         // Populate agenda details

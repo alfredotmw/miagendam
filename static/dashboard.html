@@ -423,9 +423,7 @@
                     ? turno.practicas.map(p => p.nombre).join(', ')
                     : 'Sin prácticas';
 
-                const obraSocial = turno.paciente && turno.paciente.obra_social
-                    ? turno.paciente.obra_social.nombre
-                    : 'Particular';
+                const obraSocial = turno.obra_social_nombre || 'Particular';
 
                 html += `
                 <div class="timeline-slot">
