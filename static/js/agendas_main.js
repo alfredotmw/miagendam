@@ -342,6 +342,8 @@ function renderSlots(slots) {
 
                 html += `<td style="vertical-align: top; padding-top: 12px;">
                     <span class="status-badge status-${estadoClass}">${estado}</span>
+                    <!-- Autorización de la obra social: estado y carga (static/js/turno_autorizacion.js) -->
+                    <button type="button" class="ta-btn ta-fila" data-turno="${turno.id}" onclick="TurnoAut.abrir(${turno.id})" style="display:none"></button>
                 </td>`;
 
                 // 4. Actions Column
@@ -1384,6 +1386,10 @@ window.openTurnoDetails = async function (turnoId) {
         }
         document.getElementById('dt-fecha').textContent = dateStr;
         document.getElementById('dt-hora').textContent = turno.hora || '-';
+
+        // Autorización de la obra social, también desde el detalle
+        const dtAut = document.getElementById('dt-autorizacion');
+        if (dtAut) { dtAut.style.display = 'none'; dtAut.dataset.turno = turno.id; dtAut.onclick = () => { closeDetalleTurnoModal(); TurnoAut.abrir(turno.id); }; TurnoAut.pintar(); }
 
         // Populate Medico Derivante and Patologia
         const medName = (turno.medico_derivante && turno.medico_derivante.nombre) 

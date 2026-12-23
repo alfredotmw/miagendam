@@ -57,6 +57,13 @@
                 </svg>
                 Historial Paciente
             </a>
+            <a href="/static/autorizaciones.html" class="nav-item">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>
+                Autorizaciones
+            </a>
             <a href="/static/reporte_notificaciones.html" class="nav-item">
                 <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -392,6 +399,7 @@
                     <ul id="dt-practicas" style="margin: 0; padding-left: 1.2rem; line-height: 1.5;">
                         <!-- dynamic list -->
                     </ul>
+                    <button type="button" id="dt-autorizacion" class="action-btn ta-btn" style="display:none; margin-top:0.75rem;"></button>
                 </div>
 
                 <div>
@@ -407,6 +415,7 @@
         </div>
     </div>
 
+    <script src="/static/js/turno_autorizacion.js?v=1"></script>
     <datalist id="os-list"></datalist>
     <datalist id="medicos-list"></datalist>
 
