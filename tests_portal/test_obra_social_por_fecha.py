@@ -13,7 +13,7 @@ if "miagendam_test" not in os.getenv("DATABASE_URL", ""):
 from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
-from auth.jwt import get_current_user  # noqa: E402
+from auth.jwt import create_access_token, get_current_user  # noqa: E402
 from database import Base, SessionLocal, engine  # noqa: E402
 from models import Agenda, Paciente, Practica, Turno, TurnoAutorizacion  # noqa: E402
 from services import coberturas  # noqa: E402
@@ -84,7 +84,8 @@ def test_cambio_desde_una_fecha_mantiene_lo_anterior(client):
     assert (_os(antes), _os(el_dia), _os(despues)) == ("IOSCOR", "OSDE", "OSDE")
     # Detalle del turno y exportación: la del día del turno.
     assert client.get(f"/turnos/{antes}/detalle").json()["obra_social_nombre"] == "IOSCOR"
-    filas = client.get(f"/exports/turnos?desde={D(-21)}&hasta={D(6)}").json()
+    filas = client.get(f"/exports/turnos?desde={D(-21)}&hasta={D(6)}",
+                       headers={"Authorization": "Bearer " + create_access_token({"sub": "admin", "id": 1, "role": "ADMIN"})}).json()
     filas = filas if isinstance(filas, list) else filas.get("data", filas)
     assert [f["Obra Social"] for f in filas if f["Fecha"] == str(D(-20))] == ["IOSCOR"]
 
