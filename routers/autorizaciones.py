@@ -345,8 +345,14 @@ def guardar_tratamiento(datos: TratamientoIn, db: Session = Depends(get_db),
 
 @router.get("/autorizaciones/pendientes")
 def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agenda_id: Optional[int] = None,
-               db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
-    """Turnos del período con alguna práctica pendiente o sin autorización cargada (opcional: de una agenda)."""
+               paciente: Optional[str] = None, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    """Turnos del período con alguna práctica pendiente o sin autorización cargada (opcional: de una agenda).
+    Con paciente (nombre o DNI) busca en todas las fechas cercanas, no solo en el período."""
+    palabras = [p for p in re.split(r"[\s,.]+", (paciente or "").strip()) if p] if paciente else []
+    if palabras and all(p.isdigit() for p in palabras):
+        palabras = ["".join(palabras)]   # DNI con puntos
+    if palabras:
+        desde, hasta = date.today() - timedelta(days=180), date.today() + timedelta(days=365)
     desde = desde or date.today()
     hasta = hasta or desde + timedelta(days=7)
     try:
@@ -354,6 +360,10 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
                                    Turno.fecha < datetime.combine(hasta + timedelta(days=1), datetime.min.time()))
         if agenda_id:
             q = q.filter(Turno.agenda_id == agenda_id)
+        if palabras:
+            q = q.join(Paciente, Paciente.id == Turno.paciente_id)
+            for p in palabras:
+                q = q.filter(Paciente.apellido.ilike(f"%{p}%") | Paciente.nombre.ilike(f"%{p}%") | Paciente.dni.ilike(f"%{p}%"))
         turnos = q.order_by(Turno.fecha, Turno.hora).all()
         ids = [t.id for t in turnos]
         auts = {}
@@ -400,6 +410,111 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
     out = _agrupar_tratamientos(db, out, desde)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "motivos": MOTIVOS, "turnos": out,
             "practicas_rt": [{"id": p.id, "nombre": p.nombre} for p in practicas_rt]}
+
+
+# ---------------- Autorización de un turno (desde Agendas) ----------------
+
+RT_CORTE_DIAS = 30   # más de 30 días sin sesiones = otro tratamiento (mismo criterio que facturación)
+
+
+def _obra_social_del_turno(t: Turno):
+    """La que tenía el paciente el día del turno, si miagenda la guarda por fecha; si no, la actual."""
+    return getattr(t, "obra_social", None) or (t.paciente.obra_social if t.paciente else None)
+
+
+def _autorizaciones_de(db: Session, ids: list) -> dict:
+    return {(f.turno_id, f.practica_id): f for f in
+            db.query(TurnoAutorizacion).filter(TurnoAutorizacion.turno_id.in_(ids or [-1])).all()}
+
+
+def _items_turno(t: Turno, auts: dict, practicas_rt: list) -> list:
+    """Prácticas del turno que llevan autorización, con lo que ya está cargado."""
+    todas = _practicas_de(t)
+
+    def item(pid, nombre, f, **extra):
+        return {"practica_id": pid, "practica": nombre, "estado": f.estado if f else "sin_cargar",
+                "motivo": f.motivo if f else None, "actual": _salida(f) if f else None, **extra}
+
+    items = [item(p.id, p.nombre, auts.get((t.id, p.id))) for p in todas if lleva_autorizacion(p)]
+    if any(es_tac_marcacion(p.nombre) for p in todas):
+        propias = {p.id for p in todas}
+        f = next((a for p in practicas_rt if p.id not in propias for a in [auts.get((t.id, p.id))] if a), None)
+        items.append(item(f.practica_id if f else None, RT_MARCACION_TITULO, f, rt_marcacion=True))
+    return items
+
+
+def _estado_items(items: list) -> Optional[str]:
+    """Estado del turno: el más atrasado de sus prácticas. None si no lleva autorización."""
+    estados = {i["estado"] for i in items}
+    return next((e for e in ("sin_cargar", "pendiente", "autorizada") if e in estados), None)
+
+
+def _practicas_rt(db: Session) -> list:
+    return sorted((p for p in db.query(Practica).all() if es_practica_rt(p)), key=lambda p: p.nombre)
+
+
+@router.get("/autorizaciones/estado")
+def estado(ids: str, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    """Estado de la autorización de varios turnos (para mostrarlo en Agendas). Sin entrada: no lleva."""
+    lista = [int(i) for i in ids.split(",") if i.strip().isdigit()][:400]
+    try:
+        turnos = db.query(Turno).filter(Turno.id.in_(lista or [-1])).all()
+        auts, rt = _autorizaciones_de(db, [t.id for t in turnos]), _practicas_rt(db)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, NO_DISPONIBLE)
+    out, permiso = {}, {}
+    for t in turnos:
+        if t.agenda_id not in permiso:
+            try:
+                _verificar_agenda(db, current_user, t)
+                permiso[t.agenda_id] = True
+            except HTTPException:
+                permiso[t.agenda_id] = False
+        e = _estado_items(_items_turno(t, auts, rt)) if permiso[t.agenda_id] else None
+        if e:
+            out[str(t.id)] = e
+    return out
+
+
+@router.get("/autorizaciones/turno/{turno_id}")
+def ficha(turno_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    """Un turno con todas sus prácticas, también las ya autorizadas, para completar o corregir."""
+    t = db.get(Turno, turno_id)
+    if not t:
+        raise HTTPException(404, "Turno no encontrado")
+    _verificar_agenda(db, current_user, t)
+    rt = _practicas_rt(db)
+    items = _items_turno(t, _autorizaciones_de(db, [t.id]), rt)
+    pac, os_ = t.paciente, _obra_social_del_turno(t)
+    fila = {"turno_id": t.id, "fecha": t.fecha.date().isoformat(), "hora": (t.hora or "")[:5], "estado_turno": t.estado,
+            "agenda": t.agenda.nombre if t.agenda else "", "paciente": f"{pac.apellido}, {pac.nombre}" if pac else "",
+            "dni": pac.dni if pac else "", "obra_social_id": os_.id if os_ else None,
+            "obra_social": os_.nombre if os_ else "", "practicas": items}
+    if items and _es_rt(t) and not tiene_marcacion(t):
+        ses = _sesiones_del_tratamiento(db, t)
+        if _estado_items(items) != "autorizada":   # falta: se completa en las que no la tienen
+            con = {i for (i, _), a in _autorizaciones_de(db, [s.id for s in ses]).items() if a.estado == "autorizada"}
+            ses = [s for s in ses if s.id not in con]
+        fila["tratamiento"] = {"turno_ids": [s.id for s in ses], "sesiones": len(ses),
+                               "desde": ses[0].fecha.date().isoformat(), "hasta": ses[-1].fecha.date().isoformat()}
+    return {"turnos": [fila] if items else [], "motivos": MOTIVOS,
+            "practicas_rt": [{"id": p.id, "nombre": p.nombre} for p in rt]}
+
+
+def _sesiones_del_tratamiento(db: Session, turno: Turno) -> list:
+    """Sesiones del mismo tratamiento de radioterapia (paciente y agenda, sin cortes de más de 30 días)."""
+    todas = (db.query(Turno).filter(Turno.paciente_id == turno.paciente_id, Turno.agenda_id == turno.agenda_id)
+             .order_by(Turno.fecha).all())
+    todas = [s for s in todas if s.id == turno.id or str(s.estado or "").upper() not in ESTADOS_IGNORADOS]
+    grupo = []
+    for s in todas:
+        if grupo and (s.fecha.date() - grupo[-1].fecha.date()).days > RT_CORTE_DIAS:
+            if any(g.id == turno.id for g in grupo):
+                break
+            grupo = []
+        grupo.append(s)
+    return grupo
 
 
 def _es_rt(t: Turno) -> bool:

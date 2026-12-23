@@ -26,6 +26,12 @@
         .au-btn { padding: 0.3rem 0.8rem; border-radius: 5px; border: 0; background: #3182ce; color: #fff; font-weight: 600; cursor: pointer; }
         .au-ok { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #2f855a; color: #fff; padding: 0.75rem 1.1rem; border-radius: 6px; font-weight: 600; display: none; }
         .au-vacio { color: #2f855a; font-weight: 600; padding: 1rem 0; }
+        .au-chip.autorizada { background: #c6f6d5; color: #22543d; }
+        /* Abierta desde un turno de Agendas: solo el formulario */
+        .un-turno .sidebar, .un-turno .top-header, .un-turno .au-filters, .un-turno .au-intro { display: none; }
+        .un-turno .main-content { margin-left: 0 !important; width: auto !important; padding: 0.5rem !important; }
+        .un-turno .form-container { box-shadow: none; padding: 0.5rem !important; }
+        .un-turno, .un-turno body { background: #fff; }
         /* Celular: menú arriba y cada turno como tarjeta */
         @media (max-width: 760px) {
             .layout { display: block; }
@@ -73,11 +79,12 @@
                 <h1 class="page-title">Autorizaciones pendientes</h1>
             </header>
             <div class="form-container" style="max-width: 100%;">
-                <p class="au-sub" style="margin-top:0">Turnos con prácticas sin autorizar o pendientes. Completá el código y el n° de autorización cuando la obra social lo apruebe o cuando el paciente se presente.</p>
+                <p class="au-sub au-intro" style="margin-top:0">Turnos con prácticas sin autorizar o pendientes. Completá el código y el n° de autorización cuando la obra social lo apruebe o cuando el paciente se presente.</p>
                 <div class="au-filters">
                     <div class="form-group"><label for="f-desde">Desde</label><input type="date" id="f-desde" class="form-input"></div>
                     <div class="form-group"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta" class="form-input"></div>
                     <div class="form-group au-f-agenda"><label for="f-agenda">Agenda</label><select id="f-agenda" class="form-input"><option value="">Todas las agendas</option></select></div>
+                    <div class="form-group au-f-agenda"><label for="f-paciente">Paciente (en todas las fechas)</label><input type="search" id="f-paciente" class="form-input" placeholder="Nombre o DNI" autocomplete="off"></div>
                     <button class="btn-primary" id="btn-buscar">Buscar</button>
                 </div>
                 <div id="resultado"></div>
@@ -90,6 +97,8 @@
         const token = localStorage.getItem('token');
         if (!token) window.location.href = '/static/login.html';
         const H = { 'Authorization': `Bearer ${token}` };
+        const TURNO = new URLSearchParams(location.search).get('turno');   // abierta desde un turno de Agendas
+        if (TURNO) document.documentElement.classList.add('un-turno');
         let datos = null;
         const codigos = {};     // "os|practica" -> lista
         const estado = {};      // "turno|practica" -> datos en edición
@@ -114,8 +123,10 @@
             const q = new URLSearchParams({ desde: document.getElementById('f-desde').value, hasta: document.getElementById('f-hasta').value });
             const ag = document.getElementById('f-agenda').value;
             if (ag) q.set('agenda_id', ag);
-            try { localStorage.setItem('aut_agenda', ag); } catch (e) {}
-            const r = await fetch('/turnos/autorizaciones/pendientes?' + q, { headers: H });
+            const pac = document.getElementById('f-paciente').value.trim();
+            if (pac) q.set('paciente', pac);
+            if (!TURNO) try { localStorage.setItem('aut_agenda', ag); } catch (e) {}
+            const r = await fetch(TURNO ? '/turnos/autorizaciones/turno/' + encodeURIComponent(TURNO) : '/turnos/autorizaciones/pendientes?' + q, { headers: H });
             if (!r.ok) { document.getElementById('resultado').innerHTML = '<p style="color:#c53030">' + esc((await r.json().catch(() => ({}))).detail || 'No se pudo cargar la lista.') + '</p>'; return; }
             datos = await r.json();
             pintar();
@@ -124,22 +135,34 @@
         function pintar() {
             const el = document.getElementById('resultado');
             const agSel = document.getElementById('f-agenda'), agNom = agSel.value ? agSel.selectedOptions[0].textContent : '';
+            if (TURNO && !datos.turnos.length) { el.innerHTML = '<p class="au-sub">Este turno no lleva autorización.</p>'; return; }
             if (!datos.turnos.length) { el.innerHTML = '<p class="au-vacio">✅ No hay turnos sin autorizar en el período' + (agNom ? ' en ' + esc(agNom) : '') + '.</p>'; return; }
-            el.innerHTML = `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar${agNom ? ' en ' + esc(agNom) : ''}.</p><table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
-                datos.turnos.map(t => `<tr><td>${t.tratamiento ? `<b>Tratamiento</b><div class="au-sub">${t.tratamiento.sesiones} sesión(es) sin autorizar<br>del ${fechaAR(t.tratamiento.desde)} al ${fechaAR(t.tratamiento.hasta)}</div>` : `<b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}`}<div class="au-sub">${esc(t.agenda)}</div></td>
+            el.innerHTML = (TURNO ? '' : `<p class="au-sub">${datos.turnos.length} turno(s) con autorizaciones por completar${agNom ? ' en ' + esc(agNom) : ''}.</p>`) + `<table class="turnos-table au-tabla"><thead><tr><th style="width:110px">Turno</th><th style="width:220px">Paciente</th><th>Prácticas</th></tr></thead><tbody>` +
+                datos.turnos.map(t => `<tr><td>${t.tratamiento ? `<b>Tratamiento</b><div class="au-sub">${t.tratamiento.sesiones} sesión(es)${t.practicas.every(p => p.estado === 'autorizada') ? '' : ' sin autorizar'}<br>del ${fechaAR(t.tratamiento.desde)} al ${fechaAR(t.tratamiento.hasta)}</div>` : `<b>${fechaAR(t.fecha)}</b> ${esc(t.hora)}`}<div class="au-sub">${esc(t.agenda)}</div></td>
                     <td><b>${esc(t.paciente)}</b><div class="au-sub">DNI ${esc(t.dni)} · ${esc(t.obra_social || 'Sin obra social')}</div></td>
                     <td>${t.practicas.map(p => fila(t, p)).join('')}</td></tr>`).join('') + '</tbody></table>';
             aplicarFiltros();
         }
 
+        const chipDe = p => p.estado === 'autorizada' ? '<span class="au-chip autorizada">Autorizada</span>' : p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+        // Lo ya autorizado se muestra cargado, para poder corregirlo.
+        function inicial(p) {
+            const a = p.estado === 'autorizada' ? p.actual : null;
+            if (!a) return { estado: 'autorizada' };
+            return { estado: 'autorizada', _tocado: true, codigo: a.codigo, codigo_ref: a.codigo_ref, codigo_descripcion: a.codigo_descripcion,
+                nro_autorizacion: a.nro_autorizacion, contraste: !!a.contraste_codigo, contraste_codigo: a.contraste_codigo, contraste_ref: a.contraste_ref,
+                valor_pactado: a.valor_pactado, valor_txt: a.valor_pactado == null ? '' : Number(a.valor_pactado).toLocaleString('es-AR', { minimumFractionDigits: 2 }),
+                capitado: a.capitado, extras: (a.codigos_extra || []).map(x => ({ codigo: x.codigo, ref: x.ref || null, descripcion: x.descripcion || null })) };
+        }
+
         // TAC de marcación: autorización del tratamiento de radioterapia (se elige la técnica).
         function filaRt(t, p) {
             const k = t.turno_id + '|rt';
-            const st = estado[k] = estado[k] || { estado: 'autorizada', rt_pid: p.practica_id || null };
+            const st = estado[k] = estado[k] || { ...inicial(p), rt_pid: p.practica_id || null };
             const ops = (datos.practicas_rt || []).map(r => `<option value="${r.id}" ${String(r.id) === String(st.rt_pid) ? 'selected' : ''}>${esc(r.nombre)}</option>`).join('');
             const selRt = `<label>Técnica autorizada<select data-k="${k}" data-f="rtsel"><option value="">— Elegir técnica —</option>${ops}</select></label>`;
             if (!st.rt_pid) {
-                const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+                const chip = chipDe(p);
                 return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}<div class="au-campos">${selRt}</div></div>`;
             }
             return fila(t, { ...p, practica_id: st.rt_pid }, k, selRt);
@@ -148,7 +171,7 @@
         function fila(t, p, kForzada, extraHtml) {
             if (p.rt_marcacion && !kForzada) return filaRt(t, p);
             const k = kForzada || (t.turno_id + '|' + p.practica_id);
-            const st = estado[k] = estado[k] || { estado: 'autorizada' };
+            const st = estado[k] = estado[k] || inicial(p);
             const ck = t.obra_social_id + '|' + p.practica_id;
             if (t.obra_social_id && codigos[ck] === undefined) traerCodigos(t.obra_social_id, p.practica_id);
             const cod = codigos[ck];
@@ -157,9 +180,9 @@
             const esTac = !t.tratamiento && !p.rt_marcacion && /TAC|TOMOGRAF/i.test(p.practica) && !(cod && cod.presupuesto);
             const presu = !!(cod && cod.presupuesto);   // sin convenio: expediente y monto aprobado
             const capitada = cod && (cod.capitada || (cod.marca_capitada && st.capitado)), pactado = cod && (cod.valor_por_practica || presu) && !st.capitado;
-            const chip = p.estado === 'pendiente' ? `<span class="au-chip pendiente">Pendiente: ${esc(p.motivo || '')}</span>` : '<span class="au-chip sin_cargar">Sin cargar</span>';
+            const chip = chipDe(p);
             const busca = lista.length > 6 ? `<input type="search" data-k="${k}" data-ck="${ck}" data-f="buscod" value="${esc(st._busca || '')}" placeholder="Buscar código o práctica (ej: 34.02, tórax)" autocomplete="off"><span class="cod-info" style="font-size:0.72rem;color:#718096"></span>` : '';
-            const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
+            const sel = lista.length ? `<select data-k="${k}" data-ck="${ck}" data-f="codsel"><option value="">— Elegir código —</option>${lista.map(c => `<option value="${c.id}" ${String(st.codigo_ref) === String(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.descripcion)}${c.habitual ? ' ★' : ''}</option>`).join('')}${st.codigo && !lista.some(c => String(c.id) === String(st.codigo_ref)) ? `<option value="cargado" selected>${esc(st.codigo)} · (cargado a mano)</option>` : ''}</select>` : `<input type="text" data-k="${k}" data-f="codigo" value="${esc(st.codigo || '')}" placeholder="Código" maxlength="40">`;
             return `<div class="au-pr"><b>${esc(p.practica)}</b> ${chip}${presu ? ' <span class="au-sub">· sin convenio: por presupuesto</span>' : ''}
                 <div class="au-campos">
                     ${extraHtml || ''}
@@ -236,6 +259,7 @@
                 Object.assign(st, { rt_pid: parseInt(el.value) || null, codigo: '', codigo_ref: null, codigo_descripcion: null, _tocado: false, extras: [] });
                 pintar(); return;
             }
+            if (el.dataset.f === 'codsel' && el.value === 'cargado') return;
             if (el.dataset.f === 'codsel') { const c = (cod.codigos || []).find(x => String(x.id) === el.value); st._tocado = true; st.codigo_ref = c ? c.id : null; st.codigo = c ? c.codigo : ''; st.codigo_descripcion = c ? c.descripcion : null; }
             if (el.dataset.f === 'capitado') { st.capitado = el.checked; pintar(); return; }
             if (el.dataset.f === 'extsel') {
@@ -299,6 +323,8 @@
                     body: JSON.stringify([aut]) });
             b.disabled = false;
             if (!r.ok) return alert((await r.json().catch(() => ({}))).detail || 'No se pudo guardar.');
+            delete estado[b.dataset.k];   // se vuelve a leer lo guardado
+            if (TURNO && window.parent !== window) window.parent.postMessage({ tipo: 'autorizacion-guardada', turno: TURNO }, location.origin);
             const ok = document.getElementById('ok'); ok.style.display = 'block'; setTimeout(() => ok.style.display = 'none', 1800);
             buscar();
         });
@@ -308,8 +334,11 @@
         document.getElementById('f-hasta').value = isoLocal(new Date(hoy.getTime() + 7 * 86400000));
         document.getElementById('btn-buscar').onclick = buscar;
         document.getElementById('f-agenda').onchange = buscar;
+        document.getElementById('f-paciente').addEventListener('keydown', ev => { if (ev.key === 'Enter') buscar(); });
+        document.getElementById('f-paciente').addEventListener('search', ev => { if (!ev.target.value) buscar(); });
         // Agendas que puede ver el usuario; se recuerda la última elegida en este navegador.
         (async () => {
+            if (TURNO) return buscar();
             const sel = document.getElementById('f-agenda');
             try {
                 const r = await fetch('/agendas/', { headers: H });
