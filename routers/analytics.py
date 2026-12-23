@@ -104,7 +104,7 @@ def get_live_data(db: Session = Depends(get_db)):
             "DNI": turno.paciente.dni,
             "Paciente": f"{turno.paciente.apellido}, {turno.paciente.nombre}",
             "Celular": turno.paciente.celular if (turno.paciente and turno.paciente.celular) else (turno.paciente.telefono if (turno.paciente and turno.paciente.telefono) else "N/A"),
-            "Obra Social": turno.paciente.obra_social.nombre if turno.paciente.obra_social else "N/A",
+            "Obra Social": turno.obra_social_nombre or "N/A",
             "Sexo": turno.paciente.sexo,
             "Edad": edad,
             "Estudio Solicitado": practica.nombre,
@@ -188,7 +188,7 @@ def get_excel_feed(
             "Paciente": f"{t.paciente.apellido}, {t.paciente.nombre}" if t.paciente else "",
             "DNI": t.paciente.dni if t.paciente else "",
             "Edad": edad,
-            "Obra_Social": t.paciente.obra_social.nombre if (t.paciente and t.paciente.obra_social) else "",
+            "Obra_Social": t.obra_social_nombre or "",
             "Agenda_Servicio": t.agenda.nombre if t.agenda else "",
             "Estado": estado,
             "Medico_Derivante": derivante,
@@ -287,7 +287,7 @@ def get_dashboard_data(
             distinct_patients[svc]["absent"].add(t.paciente_id)
         
         # OS & Medico
-        os_name = t.paciente.obra_social.nombre if t.paciente.obra_social else "PARTICULAR"
+        os_name = t.obra_social_nombre or "PARTICULAR"
         stats["services"][svc]["os_counts"][os_name] = stats["services"][svc]["os_counts"].get(os_name, 0) + 1
         
         med_name = t.medico_derivante.nombre if t.medico_derivante else "NO ESPECIFICADO"
@@ -367,7 +367,8 @@ def get_dashboard_data(
              patologias[pat] = patologias.get(pat, 0) + 1
              
              # OS
-             os = r.paciente.obra_social.nombre if r.paciente and r.paciente.obra_social else "PARTICULAR"
+             os_rt = r.paciente.obra_social_en(r.fecha_inicio) if r.paciente else None  # la del inicio del tratamiento
+             os = os_rt.nombre if os_rt else "PARTICULAR"
              obras_sociales[os] = obras_sociales.get(os, 0) + 1
              
              # Derivante

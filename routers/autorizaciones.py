@@ -394,8 +394,8 @@ def pendientes(desde: Optional[date] = None, hasta: Optional[date] = None, agend
             out.append({"turno_id": t.id, "fecha": t.fecha.date().isoformat(), "hora": (t.hora or "")[:5],
                         "estado_turno": t.estado, "agenda": t.agenda.nombre if t.agenda else "",
                         "paciente": f"{pac.apellido}, {pac.nombre}" if pac else "", "dni": pac.dni if pac else "",
-                        "obra_social_id": pac.obra_social_id if pac else None,
-                        "obra_social": pac.obra_social.nombre if pac and getattr(pac, "obra_social", None) else "",
+                        "obra_social_id": t.obra_social.id if t.obra_social else None,
+                        "obra_social": t.obra_social_nombre or "",
                         "practicas": items, "_rt": _es_rt(t) and not marcacion, "_pac": t.paciente_id, "_ag": t.agenda_id})
     out = _agrupar_tratamientos(db, out, desde)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "motivos": MOTIVOS, "turnos": out,

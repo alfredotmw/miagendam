@@ -54,6 +54,7 @@ class TurnoOut(BaseModel):
     recordatorio_usuario_nombre: Optional[str] = None
     
     paciente: Optional[PacienteOut] = None
+    obra_social_nombre: Optional[str] = None  # la que tenía el paciente el día del turno
     agenda: Optional[AgendaOut] = None
     medico_derivante: Optional[MedicoDerivanteOut] = None
 

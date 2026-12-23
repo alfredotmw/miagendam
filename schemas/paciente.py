@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import List, Optional
 from datetime import date, datetime
 from schemas.obra_social import ObraSocialOut  # 👈 Importamos para mostrar el nombre en la respuesta
 
@@ -30,6 +30,10 @@ class PacienteUpdate(PacienteBase):
     apellido: Optional[str] = None
     dni: Optional[str] = None
     obra_social_nombre: Optional[str] = None
+    # Cambio de obra social: desde qué fecha rige (por defecto, hoy). Lo anterior no cambia.
+    obra_social_desde: Optional[date] = None
+    obra_social_correccion: bool = False         # estaba mal cargada: se corrige también lo anterior
+    obra_social_referencia: Optional[date] = None  # fecha del turno para la que se cargó el formulario
     medico_derivante_nombre: Optional[str] = None # 👈 Nuevo
 
 class MedicoDerivanteOut(BaseModel):
@@ -45,10 +49,20 @@ class MedicoDerivanteOut(BaseModel):
     class Config:
         from_attributes = True
 
+class CoberturaOut(BaseModel):
+    id: int
+    desde: Optional[date] = None
+    nro_afiliado: Optional[str] = None
+    obra_social: Optional[ObraSocialOut] = None
+
+    class Config:
+        from_attributes = True
+
 class PacienteOut(PacienteBase):
     id: int
     edad: Optional[int] = None # Campo calculado
     obra_social: Optional[ObraSocialOut] = None  # 👈 devuelve datos de la obra social
+    coberturas_vigentes: List[CoberturaOut] = []  # vacío si nunca cambió de obra social
     medico_derivante_id: Optional[int] = None
     medico_derivante: Optional[MedicoDerivanteOut] = None # Para devolver nombre, etc.
 

@@ -41,6 +41,28 @@ class Paciente(Base):
     medico_derivante_id = Column(Integer, ForeignKey("medicos_derivantes.id"), nullable=True)
     medico_derivante = relationship("MedicoDerivante") # Unidireccional o back_populates si se quiere
 
+    # Obra social por fecha: solo tienen filas los pacientes que cambiaron de obra social.
+    coberturas = relationship("PacienteCobertura", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin")
+
+    @property
+    def coberturas_vigentes(self):
+        """Obras sociales del paciente en orden (sin las anuladas)."""
+        from datetime import date
+        return sorted((c for c in self.coberturas if not c.anulada), key=lambda c: (c.desde or date.min, c.id or 0))
+
+    def cobertura_en(self, fecha):
+        """Cobertura que regía en esa fecha, o None si el paciente nunca cambió de obra social."""
+        filas = self.coberturas_vigentes
+        if not filas:
+            return None
+        dia = fecha.date() if isinstance(fecha, datetime) else fecha
+        rigen = [c for c in filas if c.desde is None or c.desde <= dia]
+        return rigen[-1] if rigen else filas[0]
+
+    def obra_social_en(self, fecha):
+        c = self.cobertura_en(fecha) if fecha else None
+        return c.obra_social if c is not None else self.obra_social
+
     @property
     def edad(self):
         if not self.fecha_nacimiento:

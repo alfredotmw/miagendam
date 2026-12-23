@@ -45,6 +45,7 @@ def get_excel_feed(
     data = []
     for reg in registros:
         pat = reg.paciente
+        os_rt = pat.obra_social_en(reg.fecha_inicio) if pat else None  # la del inicio del tratamiento
         data.append({
             # Column 0: ID (Required by Excel cache sometimes)
             "ID": reg.id,
@@ -53,7 +54,7 @@ def get_excel_feed(
             # Column 2: Edad
             "Edad": pat.edad if pat else "",
             # Column 2.5: Obra Social
-            "Obra_Social": pat.obra_social.nombre if pat and pat.obra_social else (pat.nro_afiliado if pat.nro_afiliado else ""),
+            "Obra_Social": os_rt.nombre if os_rt else ((pat.nro_afiliado or "") if pat else ""),
             # Column 3: Patología
             "Patologia": reg.patologia,
             # Column 4: Medico Responsable
